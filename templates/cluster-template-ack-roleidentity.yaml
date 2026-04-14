@@ -1,0 +1,148 @@
+# ACK managed cluster template with AliCloudClusterRoleIdentity (STS AssumeRole).
+#
+# Uses AliCloudClusterRoleIdentity to assume a target RAM role before calling
+# ACK (CS), VPC, and ECS APIs — suitable for multi-tenant or cross-account setups
+# where the management cluster controller identity is different from the workload
+# account credentials.
+#
+# Required clusterctl variables:
+#   CLUSTER_NAME                      - Name of the cluster
+#   ALICLOUD_REGION                   - AliCloud region (e.g. cn-hangzhou)
+#   KUBERNETES_VERSION                - ACK Kubernetes version (e.g. 1.34.3-aliyun.1)
+#   ALICLOUD_ACK_NODE_INSTANCE_TYPE   - ECS instance type for worker nodes (e.g. ecs.c6t.xlarge)
+#   ALICLOUD_VSWITCH_IDS              - VSwitch ID for nodes (e.g. vsw-xxx)
+#   WORKER_MACHINE_COUNT              - Number of worker nodes (default: 2)
+#   CAPALI_ASSUME_ROLE_ARN            - RAM role ARN to assume (acs:ram::<AccountId>:role/<RoleName>)
+#
+# Optional variables:
+#   ALICLOUD_VPC_ID                   - Existing VPC ID (if empty, a new VPC is created)
+#   ALICLOUD_ACK_CLUSTER_TYPE         - ACK cluster type: ManagedKubernetes (default)
+#   ALICLOUD_ACK_IMAGE_TYPE           - OS image type: AliyunLinux3ContainerOptimized (default)
+#   ALICLOUD_ACK_KEY_PAIR_NAME        - ECS key pair name for SSH access to worker nodes (optional)
+#   ALICLOUD_ACK_PROXY_MODE           - kube-proxy mode: ipvs (default) or iptables
+#   ALICLOUD_ACK_TIMEZONE             - Node timezone, e.g. Asia/Shanghai (default)
+#   ALICLOUD_ACK_POD_VSWITCH_ID       - VSwitch ID for Terway pod ENIs (required for terway-eniip)
+#   ALICLOUD_ACK_SERVICE_CIDR         - Service CIDR (default: 10.96.0.0/16)
+#   ALICLOUD_ACK_DELETION_PROTECTION  - Enable cluster deletion protection: true or false (default: false)
+#   ALICLOUD_ACK_SLS_ENABLED          - Enable SLS log collection: true or false (default: false)
+#   ALICLOUD_ACK_SLS_PROJECT          - SLS project name (optional, ACK auto-creates if empty)
+#
+# RAM setup:
+#   The target RAM role (CAPALI_ASSUME_ROLE_ARN) must:
+#     1. Trust the controller identity's RAM principal (sts:AssumeRole).
+#     2. Have the ACK reconcile policy attached. Print it with:
+#        clusteralicloudadm bootstrap ram print-policy --type ack-reconcile
+#
+# CNI network plugin:
+#   This template uses Terway (ENI multi-IP mode). To use Flannel instead:
+#   remove podVSwitchIDs/serviceCIDR and replace terway-eniip with flannel.
+#
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: "${CLUSTER_NAME}"
+  namespace: default
+spec:
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: AliCloudManagedControlPlane
+    name: "${CLUSTER_NAME}-control-plane"
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: AliCloudManagedCluster
+    name: "${CLUSTER_NAME}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudClusterRoleIdentity
+metadata:
+  name: "${CLUSTER_NAME}-role"
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-alicloud
+spec:
+  allowedNamespaces: {}
+  roleARN: "${CAPALI_ASSUME_ROLE_ARN}"
+  sourceIdentityRef:
+    kind: AliCloudClusterControllerIdentity
+    name: default
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudManagedCluster
+metadata:
+  name: "${CLUSTER_NAME}"
+  namespace: default
+spec: {}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: AliCloudManagedControlPlane
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+  namespace: default
+spec:
+  identityRef:
+    kind: AliCloudClusterRoleIdentity
+    name: "${CLUSTER_NAME}-role"
+  region: "${ALICLOUD_REGION}"
+  version: "${KUBERNETES_VERSION}"
+  clusterType: "${ALICLOUD_ACK_CLUSTER_TYPE}"
+  network:
+    vpc:
+      id: "${ALICLOUD_VPC_ID}"
+    vswitches:
+    - id: "${ALICLOUD_VSWITCH_IDS}"
+  endpointAccess:
+    public: true
+    private: true
+  proxyMode: "${ALICLOUD_ACK_PROXY_MODE}"
+  timezone: "${ALICLOUD_ACK_TIMEZONE}"
+  serviceCIDR: "${ALICLOUD_ACK_SERVICE_CIDR}"
+  podVSwitchIDs:
+  - "${ALICLOUD_ACK_POD_VSWITCH_ID}"
+  tags:
+  - key: "managed-by"
+    value: "cluster-api"
+  - key: "cluster"
+    value: "${CLUSTER_NAME}"
+  deletionProtection: ${ALICLOUD_ACK_DELETION_PROTECTION}
+  slsLogging:
+    enabled: ${ALICLOUD_ACK_SLS_ENABLED}
+    projectName: "${ALICLOUD_ACK_SLS_PROJECT}"
+  addons:
+  - name: terway-eniip
+  - name: nginx-ingress-controller
+    config: '{"IngressSlbNetworkType":"internet"}'
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachinePool
+metadata:
+  name: "${CLUSTER_NAME}-worker-pool"
+  namespace: default
+spec:
+  clusterName: "${CLUSTER_NAME}"
+  replicas: ${WORKER_MACHINE_COUNT}
+  template:
+    spec:
+      clusterName: "${CLUSTER_NAME}"
+      bootstrap:
+        dataSecretName: ""
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: AliCloudManagedMachinePool
+        name: "${CLUSTER_NAME}-worker-pool"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudManagedMachinePool
+metadata:
+  name: "${CLUSTER_NAME}-worker-pool"
+  namespace: default
+spec:
+  instanceTypes:
+  - "${ALICLOUD_ACK_NODE_INSTANCE_TYPE}"
+  vswitchIDs:
+  - "${ALICLOUD_VSWITCH_IDS}"
+  imageType: "${ALICLOUD_ACK_IMAGE_TYPE}"
+  instanceChargeType: PostPaid
+  keyPairName: "${ALICLOUD_ACK_KEY_PAIR_NAME}"
+  scaling:
+    minSize: 1
+    maxSize: 10

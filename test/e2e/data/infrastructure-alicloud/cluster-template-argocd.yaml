@@ -1,0 +1,779 @@
+# Self-managed cluster with AliCloudClusterRoleIdentity + CAAPH (Helm) addons + ArgoCD
+# App of Apps pattern.
+#
+# Compared to cluster-template-roleidentity.yaml (ClusterResourceSet-based):
+#
+#   | Aspect                 | ClusterResourceSet (CRS)          | CAAPH + ArgoCD (this template)       |
+#   |------------------------|-----------------------------------|--------------------------------------|
+#   | Addon delivery         | Embedded YAML in ConfigMap        | Helm charts (version-controlled)     |
+#   | Upgrade                | Manual: re-apply ConfigMap        | Helm upgrade (HelmChartProxy update) |
+#   | Drift detection        | None (ApplyOnce)                  | ArgoCD auto-sync / self-heal         |
+#   | Template size          | ~830 lines (embedded manifests)   | ~420 lines (Helm references)         |
+#   | Multi-cluster          | One CRS per addon, label-matched  | Same: one HelmChartProxy, labels     |
+#   | Day-2 apps             | N/A                               | ArgoCD App of Apps (platform apps)   |
+#   | Prerequisites          | CAPI only                         | CAPI + CAAPH (clusterctl --addon helm) |
+#   | CCM install            | Embedded ConfigMap (full control)  | ClusterResourceSet (no Helm chart)   |
+#   | CNI install            | Embedded ConfigMap (~230 lines)   | HelmChartProxy Cilium (5 lines cfg)  |
+#   | Rollback               | Manual re-apply                   | Helm rollback / ArgoCD               |
+#   | Platform apps          | N/A                               | App of Apps: Prometheus, CSI, NGINX  |
+#
+# Addons installed via CAAPH HelmChartProxy:
+#   - Cilium CNI (replaces Flannel)
+#   - ArgoCD (Day-2 GitOps management)
+#   - ArgoCD Apps (App of Apps pattern):
+#       - kube-prometheus-stack (monitoring)
+#       - alibaba-cloud-csi-driver (persistent volumes)
+#       - ingress-nginx (ingress controller)
+#
+# Addons installed via ClusterResourceSet:
+#   - Alibaba Cloud CCM (no official Helm chart yet)
+#
+# Prerequisites:
+#   1. CAAPH installed: clusterctl init --addon helm (or add --addon helm to existing init)
+#   2. Management cluster has CAPALI and cert-manager deployed.
+#
+# Required clusterctl variables:
+#   CLUSTER_NAME, ALICLOUD_REGION, KUBERNETES_VERSION, ALICLOUD_IMAGE_ID,
+#   ALICLOUD_SSH_KEY_NAME, CAPALI_ASSUME_ROLE_ARN,
+#   CONTROL_PLANE_MACHINE_COUNT, WORKER_MACHINE_COUNT,
+#   ALICLOUD_CONTROL_PLANE_RAM_ROLE_NAME, ALICLOUD_NODE_RAM_ROLE_NAME
+#
+# Optional:
+#   CAPALI_PRE_KUBEADM_SLB_WAIT_SECONDS (default: 120)
+#   ALIBABA_CLOUD_CCM_VERSION (default: v2.13.0)
+#
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  labels:
+    ccm: external
+    caaph-cilium: enabled
+    caaph-argocd: enabled
+    caaph-argocd-apps: enabled
+  name: "${CLUSTER_NAME}"
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+      - 198.18.128.0/17
+    services:
+      cidrBlocks:
+      - 198.18.0.0/17
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: "${CLUSTER_NAME}-control-plane"
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: AliCloudCluster
+    name: "${CLUSTER_NAME}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudClusterRoleIdentity
+metadata:
+  name: "${CLUSTER_NAME}-role"
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-alicloud
+spec:
+  allowedNamespaces: {}
+  roleARN: "${CAPALI_ASSUME_ROLE_ARN}"
+  sourceIdentityRef:
+    kind: AliCloudClusterControllerIdentity
+    name: default
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudCluster
+metadata:
+  name: "${CLUSTER_NAME}"
+spec:
+  region: "${ALICLOUD_REGION}"
+  keyPairName: "${ALICLOUD_SSH_KEY_NAME}"
+  identityRef:
+    kind: AliCloudClusterRoleIdentity
+    name: "${CLUSTER_NAME}-role"
+  network:
+    vpc:
+      cidrBlock: 10.96.0.0/12
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+spec:
+  kubeadmConfigSpec:
+    preKubeadmCommands:
+    - |
+      swapoff -a || true
+      sed -i '/ swap / s/^/#/' /etc/fstab || true
+      sysctl -w net.ipv4.ip_forward=1 || true
+      install -d /etc/sysctl.d
+      echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-capali-ipforward.conf
+    - |
+      set -eu
+      K8S_SEMVER="${KUBERNETES_VERSION#v}"
+      K8S_MINOR="v${K8S_SEMVER%.*}"
+      write_k8s_rpm_repo() {
+        cat > /etc/yum.repos.d/kubernetes.repo <<EOF
+      [kubernetes]
+      name=Kubernetes
+      baseurl=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/
+      enabled=1
+      gpgcheck=1
+      repo_gpgcheck=1
+      gpgkey=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/repodata/repomd.xml.key
+      EOF
+      }
+      ensure_binaries() { command -v kubeadm >/dev/null && command -v kubelet >/dev/null && command -v containerd >/dev/null; }
+      if ! ensure_binaries; then
+        if command -v apt-get >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y apt-transport-https ca-certificates curl gpg
+          install -d /etc/apt/keyrings
+          curl -fsSL "https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/Release.key" | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+          apt-get update -qq
+          apt-get install -y "kubeadm=${K8S_SEMVER}-*" "kubelet=${K8S_SEMVER}-*" "kubectl=${K8S_SEMVER}-*" || apt-get install -y kubeadm kubelet kubectl
+          apt-get install -y containerd || apt-get install -y containerd.io
+        elif command -v dnf >/dev/null 2>&1; then
+          write_k8s_rpm_repo
+          dnf install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+          dnf install -y containerd
+        elif command -v yum >/dev/null 2>&1; then
+          write_k8s_rpm_repo
+          yum install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+          yum install -y containerd
+        else
+          echo "kubeadm, kubelet, and containerd must be present or OS must use apt-get, dnf, or yum" >&2
+          exit 1
+        fi
+      fi
+      ensure_binaries
+      if [ ! -s /etc/containerd/config.toml ]; then
+        mkdir -p /etc/containerd
+        containerd config default > /etc/containerd/config.toml
+        sed -i 's/SystemdCgroup *= *false/SystemdCgroup = true/' /etc/containerd/config.toml
+      fi
+      systemctl daemon-reload || true
+      systemctl enable containerd
+      systemctl restart containerd || systemctl start containerd
+      node_ip=$(ip -4 addr show eth0 2>/dev/null | grep -E 'inet [0-9]' | awk '{print $2}' | cut -d/ -f1 | head -1 || true)
+      instance_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/instance-id 2>/dev/null || true)
+      region_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/region-id 2>/dev/null || true)
+      kubelet_args=""
+      if [ -n "$node_ip" ]; then
+        kubelet_args="--node-ip=$node_ip"
+      fi
+      if [ -n "$instance_id" ] && [ -n "$region_id" ]; then
+        provider_id="alicloud://$${region_id}.$${instance_id}"
+        kubelet_args="$kubelet_args --provider-id=$provider_id"
+      fi
+      if [ -n "$kubelet_args" ]; then
+        echo "KUBELET_EXTRA_ARGS=$kubelet_args" > /etc/default/kubelet
+      fi
+      systemctl enable kubelet
+    - |
+      set -eu
+      delays=${CAPALI_PRE_KUBEADM_SLB_WAIT_SECONDS:=120}
+      case "$delays" in ''|*[!0-9]*) delays=120 ;; esac
+      if [ "$delays" -gt 0 ]; then
+        echo "CAPALI: sleeping $delays seconds for SLB/control-plane endpoint before kubeadm init..."
+        sleep "$delays"
+      fi
+    clusterConfiguration:
+      controllerManager:
+        extraArgs:
+        - name: cloud-provider
+          value: external
+    initConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+        - name: cloud-provider
+          value: external
+    joinConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+        - name: cloud-provider
+          value: external
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: AliCloudMachineTemplate
+        name: "${CLUSTER_NAME}-control-plane"
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  version: "${KUBERNETES_VERSION}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudMachineTemplate
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+spec:
+  template:
+    spec:
+      instanceType: "${ALICLOUD_CONTROL_PLANE_MACHINE_TYPE:=ecs.g7.xlarge}"
+      imageID: "${ALICLOUD_IMAGE_ID}"
+      keyPairName: "${ALICLOUD_SSH_KEY_NAME}"
+      uncompressedUserData: false
+      ramRoleName: "${ALICLOUD_CONTROL_PLANE_RAM_ROLE_NAME}"
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: "${CLUSTER_NAME}-md-0"
+spec:
+  clusterName: "${CLUSTER_NAME}"
+  replicas: ${WORKER_MACHINE_COUNT}
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: "${CLUSTER_NAME}"
+  template:
+    metadata:
+      labels:
+        cluster.x-k8s.io/cluster-name: "${CLUSTER_NAME}"
+    spec:
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: "${CLUSTER_NAME}-md-0"
+      clusterName: "${CLUSTER_NAME}"
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: AliCloudMachineTemplate
+        name: "${CLUSTER_NAME}-md-0"
+      version: "${KUBERNETES_VERSION}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudMachineTemplate
+metadata:
+  name: "${CLUSTER_NAME}-md-0"
+spec:
+  template:
+    spec:
+      instanceType: "${ALICLOUD_NODE_MACHINE_TYPE:=ecs.g7.xlarge}"
+      imageID: "${ALICLOUD_IMAGE_ID}"
+      keyPairName: "${ALICLOUD_SSH_KEY_NAME}"
+      uncompressedUserData: false
+      ramRoleName: "${ALICLOUD_NODE_RAM_ROLE_NAME}"
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: "${CLUSTER_NAME}-md-0"
+spec:
+  template:
+    spec:
+      preKubeadmCommands:
+      - |
+        swapoff -a || true
+        sed -i '/ swap / s/^/#/' /etc/fstab || true
+        sysctl -w net.ipv4.ip_forward=1 || true
+        install -d /etc/sysctl.d
+        echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-capali-ipforward.conf
+      - |
+        set -eu
+        K8S_SEMVER="${KUBERNETES_VERSION#v}"
+        K8S_MINOR="v${K8S_SEMVER%.*}"
+        write_k8s_rpm_repo() {
+          cat > /etc/yum.repos.d/kubernetes.repo <<EOF
+        [kubernetes]
+        name=Kubernetes
+        baseurl=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/
+        enabled=1
+        gpgcheck=1
+        repo_gpgcheck=1
+        gpgkey=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/repodata/repomd.xml.key
+        EOF
+        }
+        ensure_binaries() { command -v kubeadm >/dev/null && command -v kubelet >/dev/null && command -v containerd >/dev/null; }
+        if ! ensure_binaries; then
+          if command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y apt-transport-https ca-certificates curl gpg
+            install -d /etc/apt/keyrings
+            curl -fsSL "https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/Release.key" | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+            apt-get update -qq
+            apt-get install -y "kubeadm=${K8S_SEMVER}-*" "kubelet=${K8S_SEMVER}-*" "kubectl=${K8S_SEMVER}-*" || apt-get install -y kubeadm kubelet kubectl
+            apt-get install -y containerd || apt-get install -y containerd.io
+          elif command -v dnf >/dev/null 2>&1; then
+            write_k8s_rpm_repo
+            dnf install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+            dnf install -y containerd
+          elif command -v yum >/dev/null 2>&1; then
+            write_k8s_rpm_repo
+            yum install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+            yum install -y containerd
+          else
+            echo "kubeadm, kubelet, and containerd must be present or OS must use apt-get, dnf, or yum" >&2
+            exit 1
+          fi
+        fi
+        ensure_binaries
+        if [ ! -s /etc/containerd/config.toml ]; then
+          mkdir -p /etc/containerd
+          containerd config default > /etc/containerd/config.toml
+          sed -i 's/SystemdCgroup *= *false/SystemdCgroup = true/' /etc/containerd/config.toml
+        fi
+        systemctl daemon-reload || true
+        systemctl enable containerd
+        systemctl restart containerd || systemctl start containerd
+        node_ip=$(ip -4 addr show eth0 2>/dev/null | grep -E 'inet [0-9]' | awk '{print $2}' | cut -d/ -f1 | head -1 || true)
+        instance_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/instance-id 2>/dev/null || true)
+        region_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/region-id 2>/dev/null || true)
+        kubelet_args=""
+        if [ -n "$node_ip" ]; then
+          kubelet_args="--node-ip=$node_ip"
+        fi
+        if [ -n "$instance_id" ] && [ -n "$region_id" ]; then
+          provider_id="alicloud://$${region_id}.$${instance_id}"
+          kubelet_args="$kubelet_args --provider-id=$provider_id"
+        fi
+        if [ -n "$kubelet_args" ]; then
+          echo "KUBELET_EXTRA_ARGS=$kubelet_args" > /etc/default/kubelet
+        fi
+        systemctl enable kubelet
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+          - name: cloud-provider
+            value: external
+---
+# =============================================================================
+# CAAPH HelmChartProxy: Cilium CNI
+# Replaces Flannel with Cilium for advanced networking (eBPF datapath).
+# CAAPH installs Cilium via the official Helm chart on any cluster with
+# label caaph-cilium=enabled. Upgrades are automatic when you bump the chart
+# version here.
+# =============================================================================
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: cilium
+spec:
+  clusterSelector:
+    matchLabels:
+      caaph-cilium: enabled
+  repoURL: https://helm.cilium.io/
+  chartName: cilium
+  releaseName: cilium
+  namespace: kube-system
+  options:
+    waitForJobs: true
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    ipam:
+      mode: "kubernetes"
+    routingMode: "tunnel"
+    tunnelProtocol: "vxlan"
+    kubeProxyReplacement: "false"
+---
+# =============================================================================
+# CAAPH HelmChartProxy: ArgoCD
+# Installs ArgoCD on every cluster with label caaph-argocd=enabled.
+# After installation, you can create ArgoCD Application CRDs on the workload
+# cluster to manage Day-2 applications via GitOps.
+# =============================================================================
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: argocd
+spec:
+  clusterSelector:
+    matchLabels:
+      caaph-argocd: enabled
+  repoURL: https://argoproj.github.io/argo-helm
+  chartName: argo-cd
+  releaseName: argocd
+  namespace: argocd
+  options:
+    waitForJobs: true
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    server:
+      service:
+        type: ClusterIP
+    repoServer:
+      livenessProbe:
+        initialDelaySeconds: 30
+        periodSeconds: 30
+        timeoutSeconds: 30
+        failureThreshold: 10
+      readinessProbe:
+        timeoutSeconds: 15
+    configs:
+      params:
+        server.insecure: true
+---
+# =============================================================================
+# CAAPH HelmChartProxy: ArgoCD Apps (App of Apps pattern)
+# Uses the argocd-apps Helm chart to deploy ArgoCD Application CRDs that
+# manage platform components via GitOps. Each application is an independent
+# ArgoCD Application with auto-sync and self-heal enabled.
+#
+# Managed applications:
+#   - kube-prometheus-stack (monitoring/alerting)
+#   - ingress-nginx (ingress controller)
+#   - alibaba-cloud-csi-driver (persistent volume support)
+# =============================================================================
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: argocd-apps
+spec:
+  clusterSelector:
+    matchLabels:
+      caaph-argocd-apps: enabled
+  repoURL: https://argoproj.github.io/argo-helm
+  chartName: argocd-apps
+  releaseName: argocd-apps
+  namespace: argocd
+  options:
+    waitForJobs: true
+    wait: true
+    timeout: 10m
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    applications:
+      kube-prometheus-stack:
+        namespace: argocd
+        finalizers:
+          - resources-finalizer.argocd.argoproj.io
+        project: default
+        sources:
+          - repoURL: https://prometheus-community.github.io/helm-charts
+            chart: kube-prometheus-stack
+            targetRevision: "72.*"
+            helm:
+              releaseName: kube-prometheus-stack
+              valuesObject:
+                prometheus:
+                  prometheusSpec:
+                    storageSpec: {}
+                prometheusOperator:
+                  admissionWebhooks:
+                    enabled: false
+                  tls:
+                    enabled: false
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: monitoring
+        syncPolicy:
+          automated:
+            prune: true
+            selfHeal: true
+          syncOptions:
+            - CreateNamespace=true
+            - ServerSideApply=true
+      ingress-nginx:
+        namespace: argocd
+        finalizers:
+          - resources-finalizer.argocd.argoproj.io
+        project: default
+        sources:
+          - repoURL: https://kubernetes.github.io/ingress-nginx
+            chart: ingress-nginx
+            targetRevision: "4.*"
+            helm:
+              releaseName: ingress-nginx
+              valuesObject:
+                controller:
+                  service:
+                    type: LoadBalancer
+                  admissionWebhooks:
+                    enabled: false
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: ingress-nginx
+        syncPolicy:
+          automated:
+            prune: true
+            selfHeal: true
+          syncOptions:
+            - CreateNamespace=true
+      alibaba-cloud-csi-driver:
+        namespace: argocd
+        finalizers:
+          - resources-finalizer.argocd.argoproj.io
+        project: default
+        sources:
+          - repoURL: https://kubernetes-sigs.github.io/alibaba-cloud-csi-driver
+            chart: alibaba-cloud-csi-driver
+            targetRevision: "1.*"
+            helm:
+              releaseName: alibaba-cloud-csi-driver
+              valuesObject:
+                defaultVolumeSnapshotClass:
+                  enabled: false
+                volumeSnapshot:
+                  controller:
+                    enabled: false
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: kube-system
+        syncPolicy:
+          automated:
+            prune: true
+            selfHeal: true
+          syncOptions:
+            - CreateNamespace=true
+---
+# =============================================================================
+# ClusterResourceSet: Alibaba Cloud CCM
+# Kept as ClusterResourceSet because the Alibaba Cloud CCM does not have an
+# official Helm chart in a public repository yet. When one becomes available,
+# replace this with a HelmChartProxy.
+# =============================================================================
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-ccm
+spec:
+  clusterSelector:
+    matchLabels:
+      ccm: external
+  resources:
+  - kind: ConfigMap
+    name: cloud-controller-manager-addon
+  strategy: ApplyOnce
+---
+apiVersion: v1
+data:
+  alicloud-ccm-external.yaml: |
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: cloud-config
+      namespace: kube-system
+    data:
+      cloud-config.conf: |-
+        {
+            "Global": {
+                "accessKeyID": "",
+                "accessKeySecret": "",
+                "region": "${ALICLOUD_REGION}"
+            }
+        }
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: cloud-controller-manager
+      namespace: kube-system
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: cloud-controller-manager:apiserver-authentication-reader
+      namespace: kube-system
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: extension-apiserver-authentication-reader
+    subjects:
+      - apiGroup: ""
+        kind: ServiceAccount
+        name: cloud-controller-manager
+        namespace: kube-system
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: system:cloud-controller-manager
+    rules:
+    - apiGroups:
+      - coordination.k8s.io
+      resources:
+      - leases
+      verbs:
+      - get
+      - list
+      - update
+      - create
+    - apiGroups:
+      - ""
+      resources:
+      - persistentvolumes
+      - services
+      - secrets
+      - endpoints
+      - serviceaccounts
+      verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+    - apiGroups:
+      - ""
+      resources:
+      - nodes
+      verbs:
+      - get
+      - list
+      - watch
+      - delete
+      - patch
+      - update
+    - apiGroups:
+      - ""
+      resources:
+      - services/status
+      verbs:
+      - update
+      - patch
+    - apiGroups:
+      - ""
+      resources:
+      - nodes/status
+      verbs:
+      - patch
+      - update
+    - apiGroups:
+      - ""
+      resources:
+      - events
+      - endpoints
+      verbs:
+      - create
+      - patch
+      - update
+    - apiGroups:
+      - ""
+      resources:
+      - configmaps
+      verbs:
+      - list
+      - watch
+    - apiGroups:
+      - ""
+      resources:
+      - serviceaccounts/token
+      verbs:
+      - create
+    - apiGroups:
+      - discovery.k8s.io
+      resources:
+      - endpointslices
+      verbs:
+      - get
+      - list
+      - watch
+    ---
+    kind: ClusterRoleBinding
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      name: system:cloud-controller-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: system:cloud-controller-manager
+    subjects:
+      - apiGroup: ""
+        kind: ServiceAccount
+        name: cloud-controller-manager
+        namespace: kube-system
+    ---
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: cloud-controller-manager
+      namespace: kube-system
+      labels:
+        app: cloud-controller-manager
+        tier: control-plane
+    spec:
+      selector:
+        matchLabels:
+          app: cloud-controller-manager
+          tier: control-plane
+      template:
+        metadata:
+          labels:
+            app: cloud-controller-manager
+            tier: control-plane
+        spec:
+          serviceAccountName: cloud-controller-manager
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: node.cloudprovider.kubernetes.io/uninitialized
+              value: "true"
+              effect: NoSchedule
+            - key: node-role.kubernetes.io/control-plane
+              effect: NoSchedule
+            - key: node-role.kubernetes.io/master
+              effect: NoSchedule
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoSchedule
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoExecute
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoSchedule
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoExecute
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: node-role.kubernetes.io/control-plane
+                        operator: Exists
+          containers:
+            - name: cloud-controller-manager
+              image: registry.cn-hangzhou.aliyuncs.com/acs/cloud-controller-manager-amd64:${ALIBABA_CLOUD_CCM_VERSION:-v2.13.0}
+              command:
+                - /cloud-controller-manager
+              args:
+                - --v=2
+                - --cloud-provider=alicloud
+                - --use-service-account-credentials=true
+                - --configure-cloud-routes=false
+                - --cloud-config=/etc/kubernetes/config/cloud-config.conf
+                - --leader-elect=true
+              resources:
+                requests:
+                  cpu: 200m
+              livenessProbe:
+                failureThreshold: 8
+                httpGet:
+                  host: 127.0.0.1
+                  path: /healthz
+                  port: 10258
+                  scheme: HTTP
+                initialDelaySeconds: 15
+                timeoutSeconds: 15
+              volumeMounts:
+                - mountPath: /etc/kubernetes/config
+                  name: cloud-config
+          hostNetwork: true
+          volumes:
+            - name: cloud-config
+              configMap:
+                name: cloud-config
+                items:
+                  - key: cloud-config.conf
+                    path: cloud-config.conf
+kind: ConfigMap
+metadata:
+  annotations:
+    note: generated
+  labels:
+    type: generated
+  name: cloud-controller-manager-addon

@@ -1,0 +1,5 @@
+# Corporate CA staging dir (.docker-ca-context/) must stay in context for Dockerfile COPY — do not list it here.
+
+.git
+bin
+hack/tools/bin

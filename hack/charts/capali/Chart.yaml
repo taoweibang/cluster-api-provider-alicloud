@@ -1,0 +1,20 @@
+apiVersion: v2
+name: capali
+description: Cluster API Provider for Alibaba Cloud (CAPALI)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/kubernetes-sigs/cluster-api-provider-alicloud
+sources:
+  - https://github.com/kubernetes-sigs/cluster-api-provider-alicloud
+keywords:
+  - cluster-api
+  - alibaba-cloud
+  - kubernetes
+  - infrastructure
+dependencies:
+  - name: cluster-api-operator
+    version: "0.26.0"
+    repository: https://kubernetes-sigs.github.io/cluster-api-operator
+    condition: capi-operator.enabled
+    alias: capi-operator

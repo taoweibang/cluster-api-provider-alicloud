@@ -1,0 +1,808 @@
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  labels:
+    ccm: external
+    cni: flannel
+  name: "${CLUSTER_NAME}"
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+      - 198.18.128.0/17
+    services:
+      cidrBlocks:
+      - 198.18.0.0/17
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: "${CLUSTER_NAME}-control-plane"
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: AliCloudCluster
+    name: "${CLUSTER_NAME}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudCluster
+metadata:
+  name: "${CLUSTER_NAME}"
+spec:
+  region: "${ALICLOUD_REGION}"
+  keyPairName: "${ALICLOUD_SSH_KEY_NAME}"
+  network:
+    vpc:
+      cidrBlock: 10.96.0.0/12
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+spec:
+  kubeadmConfigSpec:
+    preKubeadmCommands:
+    - |
+      swapoff -a || true
+      sed -i '/ swap / s/^/#/' /etc/fstab || true
+      # kubeadm preflight requires IPv4 forwarding (CNI / services).
+      sysctl -w net.ipv4.ip_forward=1 || true
+      install -d /etc/sysctl.d
+      echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-capali-ipforward.conf
+      # br_netfilter is required by flannel (and most CNIs) to set iptables bridge rules.
+      # Without this, /proc/sys/net/bridge/bridge-nf-call-iptables does not exist and CNI crashes.
+      modprobe br_netfilter || true
+      echo br_netfilter > /etc/modules-load.d/br_netfilter.conf
+      sysctl -w net.bridge.bridge-nf-call-iptables=1 || true
+      sysctl -w net.bridge.bridge-nf-call-ip6tables=1 || true
+      printf 'net.bridge.bridge-nf-call-iptables=1\nnet.bridge.bridge-nf-call-ip6tables=1\n' \
+        > /etc/sysctl.d/99-capali-bridge.conf
+    - |
+      # /bin/sh on Ubuntu is dash — it does not support "set -o pipefail" (bash-only). Cloud-init runcmd uses sh.
+      set -eu
+      K8S_SEMVER="${KUBERNETES_VERSION#v}"
+      K8S_MINOR="v${K8S_SEMVER%.*}"
+      write_k8s_rpm_repo() {
+        cat > /etc/yum.repos.d/kubernetes.repo <<EOF
+      [kubernetes]
+      name=Kubernetes
+      baseurl=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/
+      enabled=1
+      gpgcheck=1
+      repo_gpgcheck=1
+      gpgkey=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/repodata/repomd.xml.key
+      EOF
+      }
+      ensure_binaries() { command -v kubeadm >/dev/null && command -v kubelet >/dev/null && command -v containerd >/dev/null; }
+      if ! ensure_binaries; then
+        if command -v apt-get >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y apt-transport-https ca-certificates curl gpg
+          install -d /etc/apt/keyrings
+          curl -fsSL "https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/Release.key" | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+          apt-get update -qq
+          apt-get install -y "kubeadm=${K8S_SEMVER}-*" "kubelet=${K8S_SEMVER}-*" "kubectl=${K8S_SEMVER}-*" || apt-get install -y kubeadm kubelet kubectl
+          apt-get install -y containerd || apt-get install -y containerd.io
+        elif command -v dnf >/dev/null 2>&1; then
+          write_k8s_rpm_repo
+          dnf install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+          dnf install -y containerd
+        elif command -v yum >/dev/null 2>&1; then
+          write_k8s_rpm_repo
+          yum install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+          yum install -y containerd
+        else
+          echo "kubeadm, kubelet, and containerd must be present or OS must use apt-get, dnf, or yum" >&2
+          exit 1
+        fi
+      fi
+      ensure_binaries
+      if [ ! -s /etc/containerd/config.toml ]; then
+        mkdir -p /etc/containerd
+        containerd config default > /etc/containerd/config.toml
+        sed -i 's/SystemdCgroup *= *false/SystemdCgroup = true/' /etc/containerd/config.toml
+      fi
+      systemctl daemon-reload || true
+      systemctl enable containerd
+      systemctl restart containerd || systemctl start containerd
+      # Set kubelet --node-ip and --provider-id AFTER package installation to avoid dpkg conffile
+      # prompts (the kubelet package ships /etc/default/kubelet; writing it before
+      # install causes a non-interactive dpkg failure).
+      #
+      # --provider-id: Alibaba Cloud CCM does NOT write Node.spec.providerID itself — it only
+      # reads it. Kubelet must supply it at node registration via --provider-id so that:
+      #   1. CAPI can match Machine to Node (by comparing Machine.spec.providerID with Node.spec.providerID)
+      #   2. CCM can identify the ECS instance and set node labels/addresses/taints
+      # Format matches CAPALI's SetProviderID: alicloud://<region-id>.<instance-id>
+      node_ip=$(ip -4 addr show eth0 2>/dev/null | grep -E 'inet [0-9]' | awk '{print $2}' | cut -d/ -f1 | head -1 || true)
+      instance_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/instance-id 2>/dev/null || true)
+      region_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/region-id 2>/dev/null || true)
+      kubelet_args=""
+      if [ -n "$node_ip" ]; then
+        kubelet_args="--node-ip=$node_ip"
+      fi
+      if [ -n "$instance_id" ] && [ -n "$region_id" ]; then
+        provider_id="alicloud://$${region_id}.$${instance_id}"
+        kubelet_args="$kubelet_args --provider-id=$provider_id"
+      fi
+      if [ -n "$kubelet_args" ]; then
+        echo "KUBELET_EXTRA_ARGS=$kubelet_args" > /etc/default/kubelet
+      fi
+      systemctl enable kubelet
+    - |
+      # Give the CLB/VIP time to register the RS and start forwarding before kubeadm init.
+      # control-plane-check uses the node IP; upload-config uses admin.conf (VIP) and can race SLB readiness.
+      # TLS to :6443 cannot succeed here (apiserver is not up yet); this is a stabilization delay only.
+      # Set CAPALI_PRE_KUBEADM_SLB_WAIT_SECONDS=0 at clusterctl generate time to skip.
+      set -eu
+      delays=${CAPALI_PRE_KUBEADM_SLB_WAIT_SECONDS:=120}
+      case "$delays" in ''|*[!0-9]*) delays=120 ;; esac
+      if [ "$delays" -gt 0 ]; then
+        echo "CAPALI: sleeping $delays seconds for SLB/control-plane endpoint before kubeadm init..."
+        sleep "$delays"
+      fi
+    clusterConfiguration:
+      controllerManager:
+        extraArgs:
+        - name: cloud-provider
+          value: external
+    initConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+        - name: cloud-provider
+          value: external
+    joinConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+        - name: cloud-provider
+          value: external
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: AliCloudMachineTemplate
+        name: "${CLUSTER_NAME}-control-plane"
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  version: "${KUBERNETES_VERSION}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudMachineTemplate
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+spec:
+  template:
+    spec:
+      instanceType: "${ALICLOUD_CONTROL_PLANE_MACHINE_TYPE:=ecs.g7.xlarge}"
+      imageID: "${ALICLOUD_IMAGE_ID}"
+      keyPairName: "${ALICLOUD_SSH_KEY_NAME}"
+      # Gzip kubeadm cloud-init before ECS UserData (32 KiB pre-Base64 limit); cloud-init decompresses automatically.
+      uncompressedUserData: false
+      # RAM role assigned to the ECS instance at launch; allows the CAPALI controller
+      # and CCM to obtain short-lived STS credentials from the instance metadata service
+      # instead of using static AK/SK.  Create the role first with:
+      #   ./hack/drill/create-ram-role.sh
+      ramRoleName: "${ALICLOUD_CONTROL_PLANE_RAM_ROLE_NAME}"
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: "${CLUSTER_NAME}-md-0"
+spec:
+  clusterName: "${CLUSTER_NAME}"
+  replicas: ${WORKER_MACHINE_COUNT}
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: "${CLUSTER_NAME}"
+  template:
+    metadata:
+      labels:
+        cluster.x-k8s.io/cluster-name: "${CLUSTER_NAME}"
+    spec:
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: "${CLUSTER_NAME}-md-0"
+      clusterName: "${CLUSTER_NAME}"
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: AliCloudMachineTemplate
+        name: "${CLUSTER_NAME}-md-0"
+      version: "${KUBERNETES_VERSION}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudMachineTemplate
+metadata:
+  name: "${CLUSTER_NAME}-md-0"
+spec:
+  template:
+    spec:
+      instanceType: "${ALICLOUD_NODE_MACHINE_TYPE:=ecs.g7.xlarge}"
+      imageID: "${ALICLOUD_IMAGE_ID}"
+      keyPairName: "${ALICLOUD_SSH_KEY_NAME}"
+      uncompressedUserData: false
+      # RAM role for worker nodes; CCM uses this to authenticate to AliCloud APIs
+      # via instance metadata without embedding static AK/SK credentials.
+      ramRoleName: "${ALICLOUD_NODE_RAM_ROLE_NAME}"
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: "${CLUSTER_NAME}-md-0"
+spec:
+  template:
+    spec:
+      preKubeadmCommands:
+      - |
+        swapoff -a || true
+        sed -i '/ swap / s/^/#/' /etc/fstab || true
+        # kubeadm preflight requires IPv4 forwarding (CNI / services).
+        sysctl -w net.ipv4.ip_forward=1 || true
+        install -d /etc/sysctl.d
+        echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-capali-ipforward.conf
+        # br_netfilter is required by flannel (and most CNIs).
+        modprobe br_netfilter || true
+        echo br_netfilter > /etc/modules-load.d/br_netfilter.conf
+        sysctl -w net.bridge.bridge-nf-call-iptables=1 || true
+        sysctl -w net.bridge.bridge-nf-call-ip6tables=1 || true
+        printf 'net.bridge.bridge-nf-call-iptables=1\nnet.bridge.bridge-nf-call-ip6tables=1\n' \
+          > /etc/sysctl.d/99-capali-bridge.conf
+      - |
+        # /bin/sh on Ubuntu is dash — no pipefail. Cloud-init runcmd uses sh.
+        set -eu
+        K8S_SEMVER="${KUBERNETES_VERSION#v}"
+        K8S_MINOR="v${K8S_SEMVER%.*}"
+        write_k8s_rpm_repo() {
+          cat > /etc/yum.repos.d/kubernetes.repo <<EOF
+        [kubernetes]
+        name=Kubernetes
+        baseurl=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/
+        enabled=1
+        gpgcheck=1
+        repo_gpgcheck=1
+        gpgkey=https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/rpm/repodata/repomd.xml.key
+        EOF
+        }
+        ensure_binaries() { command -v kubeadm >/dev/null && command -v kubelet >/dev/null && command -v containerd >/dev/null; }
+        if ! ensure_binaries; then
+          if command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y apt-transport-https ca-certificates curl gpg
+            install -d /etc/apt/keyrings
+            curl -fsSL "https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/Release.key" | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${K8S_MINOR}/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+            apt-get update -qq
+            apt-get install -y "kubeadm=${K8S_SEMVER}-*" "kubelet=${K8S_SEMVER}-*" "kubectl=${K8S_SEMVER}-*" || apt-get install -y kubeadm kubelet kubectl
+            apt-get install -y containerd || apt-get install -y containerd.io
+          elif command -v dnf >/dev/null 2>&1; then
+            write_k8s_rpm_repo
+            dnf install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+            dnf install -y containerd
+          elif command -v yum >/dev/null 2>&1; then
+            write_k8s_rpm_repo
+            yum install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+            yum install -y containerd
+          else
+            echo "kubeadm, kubelet, and containerd must be present or OS must use apt-get, dnf, or yum" >&2
+            exit 1
+          fi
+        fi
+        ensure_binaries
+        if [ ! -s /etc/containerd/config.toml ]; then
+          mkdir -p /etc/containerd
+          containerd config default > /etc/containerd/config.toml
+          sed -i 's/SystemdCgroup *= *false/SystemdCgroup = true/' /etc/containerd/config.toml
+        fi
+        systemctl daemon-reload || true
+        systemctl enable containerd
+        systemctl restart containerd || systemctl start containerd
+        node_ip=$(ip -4 addr show eth0 2>/dev/null | grep -E 'inet [0-9]' | awk '{print $2}' | cut -d/ -f1 | head -1 || true)
+        instance_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/instance-id 2>/dev/null || true)
+        region_id=$(curl -sf --retry 3 http://100.100.100.200/latest/meta-data/region-id 2>/dev/null || true)
+        kubelet_args=""
+        if [ -n "$node_ip" ]; then
+          kubelet_args="--node-ip=$node_ip"
+        fi
+        if [ -n "$instance_id" ] && [ -n "$region_id" ]; then
+          provider_id="alicloud://$${region_id}.$${instance_id}"
+          kubelet_args="$kubelet_args --provider-id=$provider_id"
+        fi
+        if [ -n "$kubelet_args" ]; then
+          echo "KUBELET_EXTRA_ARGS=$kubelet_args" > /etc/default/kubelet
+        fi
+        systemctl enable kubelet
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+          - name: cloud-provider
+            value: external
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-ccm
+spec:
+  clusterSelector:
+    matchLabels:
+      ccm: external
+  resources:
+  - kind: ConfigMap
+    name: cloud-controller-manager-addon
+  strategy: ApplyOnce
+---
+apiVersion: v1
+data:
+  alicloud-ccm-external.yaml: |
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: cloud-config
+      namespace: kube-system
+    data:
+      cloud-config.conf: |-
+        {
+            "Global": {
+                "accessKeyID": "",
+                "accessKeySecret": "",
+                "region": "${ALICLOUD_REGION}"
+            }
+        }
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: cloud-controller-manager
+      namespace: kube-system
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: cloud-controller-manager:apiserver-authentication-reader
+      namespace: kube-system
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: extension-apiserver-authentication-reader
+    subjects:
+      - apiGroup: ""
+        kind: ServiceAccount
+        name: cloud-controller-manager
+        namespace: kube-system
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: system:cloud-controller-manager
+    rules:
+    - apiGroups:
+      - coordination.k8s.io
+      resources:
+      - leases
+      verbs:
+      - get
+      - list
+      - update
+      - create
+    - apiGroups:
+      - ""
+      resources:
+      - persistentvolumes
+      - services
+      - secrets
+      - endpoints
+      - serviceaccounts
+      verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+    - apiGroups:
+      - ""
+      resources:
+      - nodes
+      verbs:
+      - get
+      - list
+      - watch
+      - delete
+      - patch
+      - update
+    - apiGroups:
+      - ""
+      resources:
+      - services/status
+      verbs:
+      - update
+      - patch
+    - apiGroups:
+      - ""
+      resources:
+      - nodes/status
+      verbs:
+      - patch
+      - update
+    - apiGroups:
+      - ""
+      resources:
+      - events
+      - endpoints
+      verbs:
+      - create
+      - patch
+      - update
+    - apiGroups:
+      - ""
+      resources:
+      - configmaps
+      verbs:
+      - list
+      - watch
+    - apiGroups:
+      - ""
+      resources:
+      - serviceaccounts/token
+      verbs:
+      - create
+    - apiGroups:
+      - discovery.k8s.io
+      resources:
+      - endpointslices
+      verbs:
+      - get
+      - list
+      - watch
+    ---
+    kind: ClusterRoleBinding
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      name: system:cloud-controller-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: system:cloud-controller-manager
+    subjects:
+      - apiGroup: ""
+        kind: ServiceAccount
+        name: cloud-controller-manager
+        namespace: kube-system
+    ---
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: cloud-controller-manager
+      namespace: kube-system
+      labels:
+        app: cloud-controller-manager
+        tier: control-plane
+    spec:
+      selector:
+        matchLabels:
+          app: cloud-controller-manager
+          tier: control-plane
+      template:
+        metadata:
+          labels:
+            app: cloud-controller-manager
+            tier: control-plane
+        spec:
+          serviceAccountName: cloud-controller-manager
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: node.cloudprovider.kubernetes.io/uninitialized
+              value: "true"
+              effect: NoSchedule
+            - key: node-role.kubernetes.io/control-plane
+              effect: NoSchedule
+            - key: node-role.kubernetes.io/master
+              effect: NoSchedule
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoSchedule
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoExecute
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoSchedule
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoExecute
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: node-role.kubernetes.io/control-plane
+                        operator: Exists
+          containers:
+            - name: cloud-controller-manager
+              image: registry.cn-hangzhou.aliyuncs.com/acs/cloud-controller-manager-amd64:${ALIBABA_CLOUD_CCM_VERSION:-v2.13.0}
+              command:
+                - /cloud-controller-manager
+              args:
+                - --v=2
+                - --cloud-provider=alicloud
+                - --use-service-account-credentials=true
+                - --configure-cloud-routes=false
+                - --cloud-config=/etc/kubernetes/config/cloud-config.conf
+                - --leader-elect=true
+              resources:
+                requests:
+                  cpu: 200m
+              livenessProbe:
+                failureThreshold: 8
+                httpGet:
+                  host: 127.0.0.1
+                  path: /healthz
+                  port: 10258
+                  scheme: HTTP
+                initialDelaySeconds: 15
+                timeoutSeconds: 15
+              volumeMounts:
+                - mountPath: /etc/kubernetes/config
+                  name: cloud-config
+          hostNetwork: true
+          volumes:
+            - name: cloud-config
+              configMap:
+                name: cloud-config
+                items:
+                  - key: cloud-config.conf
+                    path: cloud-config.conf
+kind: ConfigMap
+metadata:
+  annotations:
+    note: generated
+  labels:
+    type: generated
+  name: cloud-controller-manager-addon
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-flannel
+spec:
+  clusterSelector:
+    matchLabels:
+      cni: flannel
+  resources:
+  - kind: ConfigMap
+    name: flannel-addon
+  strategy: ApplyOnce
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  annotations:
+    note: generated
+  labels:
+    type: generated
+  name: flannel-addon
+data:
+  flannel.yaml: |
+    ---
+    kind: Namespace
+    apiVersion: v1
+    metadata:
+      name: kube-flannel
+      labels:
+        k8s-app: flannel
+        pod-security.kubernetes.io/enforce: privileged
+    ---
+    kind: ClusterRole
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      labels:
+        k8s-app: flannel
+      name: flannel
+    rules:
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - nodes
+      verbs:
+      - get
+      - list
+      - watch
+    - apiGroups:
+      - ""
+      resources:
+      - nodes/status
+      verbs:
+      - patch
+    - apiGroups:
+      - networking.k8s.io
+      resources:
+      - clustercidrs
+      verbs:
+      - list
+      - watch
+    ---
+    kind: ClusterRoleBinding
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      labels:
+        k8s-app: flannel
+      name: flannel
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: flannel
+    subjects:
+    - kind: ServiceAccount
+      name: flannel
+      namespace: kube-flannel
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      labels:
+        k8s-app: flannel
+      name: flannel
+      namespace: kube-flannel
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: kube-flannel-cfg
+      namespace: kube-flannel
+      labels:
+        tier: node
+        k8s-app: flannel
+        app: flannel
+    data:
+      cni-conf.json: |
+        {
+          "name": "cbr0",
+          "cniVersion": "0.3.1",
+          "plugins": [
+            {
+              "type": "flannel",
+              "delegate": {
+                "hairpinMode": true,
+                "isDefaultGateway": true
+              }
+            },
+            {
+              "type": "portmap",
+              "capabilities": {
+                "portMappings": true
+              }
+            }
+          ]
+        }
+      net-conf.json: |
+        {
+          "Network": "198.18.128.0/17",
+          "EnableNFTables": false,
+          "Backend": {
+            "Type": "vxlan"
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: kube-flannel-ds
+      namespace: kube-flannel
+      labels:
+        tier: node
+        app: flannel
+        k8s-app: flannel
+    spec:
+      selector:
+        matchLabels:
+          app: flannel
+      template:
+        metadata:
+          labels:
+            tier: node
+            app: flannel
+            k8s-app: flannel
+        spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                - matchExpressions:
+                  - key: kubernetes.io/os
+                    operator: In
+                    values:
+                    - linux
+          hostNetwork: true
+          priorityClassName: system-node-critical
+          tolerations:
+          - operator: Exists
+            effect: NoSchedule
+          - operator: Exists
+            effect: NoExecute
+          serviceAccountName: flannel
+          initContainers:
+          - name: install-cni-plugin
+            image: docker.io/flannel/flannel-cni-plugin:v1.6.2-flannel1
+            command:
+            - cp
+            args:
+            - -f
+            - /flannel
+            - /opt/cni/bin/flannel
+            volumeMounts:
+            - name: cni-plugin
+              mountPath: /opt/cni/bin
+          - name: install-cni
+            image: docker.io/flannel/flannel:v0.26.7
+            command:
+            - cp
+            args:
+            - -f
+            - /etc/kube-flannel/cni-conf.json
+            - /etc/cni/net.d/10-flannel.conflist
+            volumeMounts:
+            - name: cni
+              mountPath: /etc/cni/net.d
+            - name: flannel-cfg
+              mountPath: /etc/kube-flannel/
+          containers:
+          - name: kube-flannel
+            image: docker.io/flannel/flannel:v0.26.7
+            command:
+            - /opt/bin/flanneld
+            args:
+            - --ip-masq
+            - --kube-subnet-mgr
+            resources:
+              requests:
+                cpu: 100m
+                memory: 50Mi
+            securityContext:
+              privileged: false
+              capabilities:
+                add:
+                - NET_ADMIN
+                - NET_RAW
+            env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: EVENT_QUEUE_DEPTH
+              value: "5000"
+            volumeMounts:
+            - name: run
+              mountPath: /run/flannel
+            - name: flannel-cfg
+              mountPath: /etc/kube-flannel/
+            - name: xtables-lock
+              mountPath: /run/xtables.lock
+          volumes:
+          - name: run
+            hostPath:
+              path: /run/flannel
+          - name: cni-plugin
+            hostPath:
+              path: /opt/cni/bin
+          - name: cni
+            hostPath:
+              path: /etc/cni/net.d
+          - name: flannel-cfg
+            configMap:
+              name: kube-flannel-cfg
+          - name: xtables-lock
+            hostPath:
+              path: /run/xtables.lock
+              type: FileOrCreate

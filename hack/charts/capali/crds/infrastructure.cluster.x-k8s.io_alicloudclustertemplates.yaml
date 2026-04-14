@@ -1,0 +1,1039 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.18.0
+  name: alicloudclustertemplates.infrastructure.cluster.x-k8s.io
+  labels:
+    cluster.x-k8s.io/v1beta1: v1beta2
+    cluster.x-k8s.io/v1beta2: v1beta2
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: AliCloudClusterTemplate
+    listKind: AliCloudClusterTemplateList
+    plural: alicloudclustertemplates
+    shortNames:
+    - acct
+    singular: alicloudclustertemplate
+  scope: Namespaced
+  versions:
+  - name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: AliCloudClusterTemplate is the schema for AliCloud cluster templates.
+        properties:
+          apiVersion:
+            description: 'APIVersion defines the versioned schema of this representation
+              of an object.
+
+              Servers should convert recognized schemas to the latest internal value,
+              and
+
+              may reject unrecognized values.
+
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources'
+            type: string
+          kind:
+            description: 'Kind is a string value representing the REST resource this
+              object represents.
+
+              Servers may infer this from the endpoint the client submits requests
+              to.
+
+              Cannot be updated.
+
+              In CamelCase.
+
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds'
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AliCloudClusterTemplateSpec defines the desired state of
+              AliCloudClusterTemplate.
+            properties:
+              template:
+                description: AliCloudClusterTemplateResource defines the spec and
+                  metadata for AliCloudClusterTemplate.
+                properties:
+                  metadata:
+                    type: object
+                  spec:
+                    description: AliCloudClusterSpec defines the desired state of
+                      an AliCloud-based Kubernetes cluster.
+                    properties:
+                      additionalTags:
+                        additionalProperties:
+                          type: string
+                        description: AdditionalTags is an optional set of tags to
+                          add to AliCloud resources.
+                        type: object
+                      bastion:
+                        description: Bastion contains options to configure the bastion
+                          host.
+                        properties:
+                          allowedCIDRBlocks:
+                            description: AllowedCIDRBlocks is a list of CIDR blocks
+                              allowed to access the bastion host.
+                            items:
+                              type: string
+                            type: array
+                          disableIngressRules:
+                            description: DisableIngressRules will ensure there are
+                              no Ingress rules in the bastion host's security group.
+                            type: boolean
+                          enabled:
+                            description: Enabled allows this provider to create a
+                              bastion host instance.
+                            type: boolean
+                          imageID:
+                            description: ImageID will use the specified image to boot
+                              the bastion.
+                            type: string
+                          instanceType:
+                            description: 'InstanceType will use the specified ECS
+                              instance type for the bastion.
+
+                              Defaults to ecs.t6-c1m1.large.'
+                            type: string
+                        type: object
+                      controlPlaneEndpoint:
+                        description: ControlPlaneEndpoint represents the endpoint
+                          used to communicate with the control plane.
+                        properties:
+                          host:
+                            description: host is the hostname on which the API server
+                              is serving.
+                            maxLength: 512
+                            type: string
+                          port:
+                            description: port is the port on which the API server
+                              is serving.
+                            format: int32
+                            type: integer
+                        required:
+                        - host
+                        - port
+                        type: object
+                      controlPlaneLoadBalancer:
+                        description: ControlPlaneLoadBalancer configures the SLB for
+                          the control plane.
+                        properties:
+                          additionalListeners:
+                            description: AdditionalListeners sets additional listeners
+                              for the SLB.
+                            items:
+                              description: SLBListenerSpec defines a listener on the
+                                SLB.
+                              properties:
+                                backendServerPort:
+                                  description: BackendServerPort is the backend server
+                                    port.
+                                  format: int64
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                                healthCheck:
+                                  description: HealthCheck sets optional custom health
+                                    check configuration for this listener.
+                                  properties:
+                                    healthyThreshold:
+                                      description: HealthyThreshold is the number
+                                        of successes before marking healthy.
+                                      format: int64
+                                      maximum: 10
+                                      minimum: 2
+                                      type: integer
+                                    intervalSeconds:
+                                      description: IntervalSeconds is the time between
+                                        health checks.
+                                      format: int64
+                                      maximum: 50
+                                      minimum: 1
+                                      type: integer
+                                    timeoutSeconds:
+                                      description: TimeoutSeconds is the health check
+                                        timeout.
+                                      format: int64
+                                      maximum: 300
+                                      minimum: 1
+                                      type: integer
+                                    unhealthyThreshold:
+                                      description: UnhealthyThreshold is the number
+                                        of failures before marking unhealthy.
+                                      format: int64
+                                      maximum: 10
+                                      minimum: 2
+                                      type: integer
+                                  type: object
+                                port:
+                                  description: Port is the listener port.
+                                  format: int64
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                                protocol:
+                                  default: tcp
+                                  description: Protocol is the listener protocol (tcp,
+                                    udp, http, https).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - http
+                                  - https
+                                  type: string
+                              required:
+                              - backendServerPort
+                              - port
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - port
+                            x-kubernetes-list-type: map
+                          crossZoneLoadBalancing:
+                            description: 'CrossZoneLoadBalancing enables cross-zone
+                              load balancing for the SLB.
+
+                              Defaults to false.'
+                            type: boolean
+                          healthCheck:
+                            description: HealthCheck sets custom health check configuration.
+                            properties:
+                              healthyThreshold:
+                                description: HealthyThreshold is the number of successes
+                                  before marking healthy.
+                                format: int64
+                                maximum: 10
+                                minimum: 2
+                                type: integer
+                              intervalSeconds:
+                                description: IntervalSeconds is the time between health
+                                  checks.
+                                format: int64
+                                maximum: 50
+                                minimum: 1
+                                type: integer
+                              timeoutSeconds:
+                                description: TimeoutSeconds is the health check timeout.
+                                format: int64
+                                maximum: 300
+                                minimum: 1
+                                type: integer
+                              unhealthyThreshold:
+                                description: UnhealthyThreshold is the number of failures
+                                  before marking unhealthy.
+                                format: int64
+                                maximum: 10
+                                minimum: 2
+                                type: integer
+                            type: object
+                          healthCheckProtocol:
+                            description: HealthCheckProtocol sets the protocol type
+                              for SLB health check target.
+                            enum:
+                            - tcp
+                            - http
+                            type: string
+                          ingressRules:
+                            description: IngressRules sets the ingress rules for the
+                              control plane load balancer.
+                            items:
+                              description: IngressRule defines a single inbound rule
+                                for a security group.
+                              properties:
+                                cidrBlocks:
+                                  description: CidrBlocks is the list of CIDR blocks
+                                    to allow.
+                                  items:
+                                    type: string
+                                  type: array
+                                description:
+                                  description: Description provides a description
+                                    for the ingress rule.
+                                  type: string
+                                fromPort:
+                                  description: FromPort is the start of port range.
+                                  format: int64
+                                  type: integer
+                                natGatewayIPsSource:
+                                  description: NATGatewayIPsSource indicates use of
+                                    NAT gateway IPs as the source for the ingress
+                                    rule.
+                                  type: boolean
+                                protocol:
+                                  description: Protocol is the protocol for the rule
+                                    (tcp, udp, icmp, gre, all).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - icmp
+                                  - gre
+                                  - all
+                                  type: string
+                                sourceSecurityGroupIDs:
+                                  description: SourceSecurityGroupIDs is a list of
+                                    source security group IDs.
+                                  items:
+                                    type: string
+                                  type: array
+                                sourceSecurityGroupRoles:
+                                  description: 'SourceSecurityGroupRoles allows referencing
+                                    security groups by role.
+
+                                    The field will be combined with SourceSecurityGroupIDs
+                                    if specified.'
+                                  items:
+                                    description: SecurityGroupRole defines the role
+                                      of a security group.
+                                    enum:
+                                    - bastion
+                                    - node
+                                    - controlplane
+                                    - apiserver-lb
+                                    - lb
+                                    type: string
+                                  type: array
+                                toPort:
+                                  description: ToPort is the end of port range.
+                                  format: int64
+                                  type: integer
+                              required:
+                              - description
+                              - fromPort
+                              - protocol
+                              - toPort
+                              type: object
+                            type: array
+                          name:
+                            description: Name sets the name of the SLB. Must be unique
+                              within the region.
+                            maxLength: 80
+                            type: string
+                          scheme:
+                            default: internet
+                            description: Scheme sets the scheme of the load balancer
+                              (defaults to internet).
+                            enum:
+                            - internet
+                            - intranet
+                            type: string
+                          vswitchIds:
+                            description: VSwitchIDs sets the VSwitches that should
+                              be applied to the control plane load balancer.
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                      identityRef:
+                        description: IdentityRef is a reference to an identity to
+                          be used when reconciling this cluster.
+                        properties:
+                          kind:
+                            description: Kind of the identity.
+                            enum:
+                            - AliCloudClusterControllerIdentity
+                            - AliCloudClusterRoleIdentity
+                            - AliCloudClusterStaticIdentity
+                            type: string
+                          name:
+                            description: Name of the identity.
+                            minLength: 1
+                            type: string
+                        required:
+                        - kind
+                        - name
+                        type: object
+                      imageLookupFormat:
+                        description: 'ImageLookupFormat is the image naming format
+                          to look up machine images when
+
+                          a machine does not specify an ImageID. When set, this will
+                          be used for all
+
+                          cluster machines unless a machine specifies a different
+                          ImageLookupFormat.
+
+                          Supports substitutions for {{.BaseOS}} and {{.K8sVersion}}.'
+                        type: string
+                      imageLookupOSType:
+                        description: ImageLookupOSType is the OS type used for image
+                          lookup (e.g. linux, windows).
+                        type: string
+                      imageLookupOwner:
+                        description: ImageLookupOwner is the image owner alias used
+                          for image lookup (e.g. system, self, others).
+                        type: string
+                      imageLookupRegion:
+                        description: ImageLookupRegion is the AliCloud region used
+                          to look up machine images.
+                        type: string
+                      keyPairName:
+                        description: KeyPairName is the name of the key pair to attach
+                          to the bastion host and instances.
+                        type: string
+                      network:
+                        description: NetworkSpec encapsulates all things related to
+                          AliCloud network.
+                        properties:
+                          additionalControlPlaneIngressRules:
+                            description: AdditionalControlPlaneIngressRules is an
+                              optional set of ingress rules to add to the control
+                              plane.
+                            items:
+                              description: IngressRule defines a single inbound rule
+                                for a security group.
+                              properties:
+                                cidrBlocks:
+                                  description: CidrBlocks is the list of CIDR blocks
+                                    to allow.
+                                  items:
+                                    type: string
+                                  type: array
+                                description:
+                                  description: Description provides a description
+                                    for the ingress rule.
+                                  type: string
+                                fromPort:
+                                  description: FromPort is the start of port range.
+                                  format: int64
+                                  type: integer
+                                natGatewayIPsSource:
+                                  description: NATGatewayIPsSource indicates use of
+                                    NAT gateway IPs as the source for the ingress
+                                    rule.
+                                  type: boolean
+                                protocol:
+                                  description: Protocol is the protocol for the rule
+                                    (tcp, udp, icmp, gre, all).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - icmp
+                                  - gre
+                                  - all
+                                  type: string
+                                sourceSecurityGroupIDs:
+                                  description: SourceSecurityGroupIDs is a list of
+                                    source security group IDs.
+                                  items:
+                                    type: string
+                                  type: array
+                                sourceSecurityGroupRoles:
+                                  description: 'SourceSecurityGroupRoles allows referencing
+                                    security groups by role.
+
+                                    The field will be combined with SourceSecurityGroupIDs
+                                    if specified.'
+                                  items:
+                                    description: SecurityGroupRole defines the role
+                                      of a security group.
+                                    enum:
+                                    - bastion
+                                    - node
+                                    - controlplane
+                                    - apiserver-lb
+                                    - lb
+                                    type: string
+                                  type: array
+                                toPort:
+                                  description: ToPort is the end of port range.
+                                  format: int64
+                                  type: integer
+                              required:
+                              - description
+                              - fromPort
+                              - protocol
+                              - toPort
+                              type: object
+                            type: array
+                          additionalNodeIngressRules:
+                            description: AdditionalNodeIngressRules is an optional
+                              set of ingress rules to add to every node.
+                            items:
+                              description: IngressRule defines a single inbound rule
+                                for a security group.
+                              properties:
+                                cidrBlocks:
+                                  description: CidrBlocks is the list of CIDR blocks
+                                    to allow.
+                                  items:
+                                    type: string
+                                  type: array
+                                description:
+                                  description: Description provides a description
+                                    for the ingress rule.
+                                  type: string
+                                fromPort:
+                                  description: FromPort is the start of port range.
+                                  format: int64
+                                  type: integer
+                                natGatewayIPsSource:
+                                  description: NATGatewayIPsSource indicates use of
+                                    NAT gateway IPs as the source for the ingress
+                                    rule.
+                                  type: boolean
+                                protocol:
+                                  description: Protocol is the protocol for the rule
+                                    (tcp, udp, icmp, gre, all).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - icmp
+                                  - gre
+                                  - all
+                                  type: string
+                                sourceSecurityGroupIDs:
+                                  description: SourceSecurityGroupIDs is a list of
+                                    source security group IDs.
+                                  items:
+                                    type: string
+                                  type: array
+                                sourceSecurityGroupRoles:
+                                  description: 'SourceSecurityGroupRoles allows referencing
+                                    security groups by role.
+
+                                    The field will be combined with SourceSecurityGroupIDs
+                                    if specified.'
+                                  items:
+                                    description: SecurityGroupRole defines the role
+                                      of a security group.
+                                    enum:
+                                    - bastion
+                                    - node
+                                    - controlplane
+                                    - apiserver-lb
+                                    - lb
+                                    type: string
+                                  type: array
+                                toPort:
+                                  description: ToPort is the end of port range.
+                                  format: int64
+                                  type: integer
+                              required:
+                              - description
+                              - fromPort
+                              - protocol
+                              - toPort
+                              type: object
+                            type: array
+                          cni:
+                            description: CNI configuration.
+                            properties:
+                              cniIngressRules:
+                                description: 'CNIIngressRules specify rules to apply
+                                  to control plane and worker node security groups.
+
+                                  The source for the rule will be set to control plane
+                                  and worker security group IDs.'
+                                items:
+                                  description: CNIIngressRule defines an ingress rule
+                                    for CNI requirements.
+                                  properties:
+                                    description:
+                                      type: string
+                                    fromPort:
+                                      format: int64
+                                      type: integer
+                                    protocol:
+                                      description: SecurityGroupProtocol defines security
+                                        group protocol types.
+                                      type: string
+                                    toPort:
+                                      format: int64
+                                      type: integer
+                                  required:
+                                  - description
+                                  - fromPort
+                                  - protocol
+                                  - toPort
+                                  type: object
+                                type: array
+                            type: object
+                          nodePortIngressRuleCidrBlocks:
+                            description: 'NodePortIngressRuleCidrBlocks is an optional
+                              set of CIDR blocks to allow traffic to nodes'' NodePort
+                              services.
+
+                              If none are specified, all IPs are allowed to connect.'
+                            items:
+                              type: string
+                            type: array
+                          securityGroupOverrides:
+                            additionalProperties:
+                              type: string
+                            description: SecurityGroupOverrides allows specifying
+                              existing security groups by role.
+                            type: object
+                          vpc:
+                            description: VPC configuration for the cluster.
+                            properties:
+                              availabilityZoneSelection:
+                                default: Ordered
+                                description: 'AvailabilityZoneSelection specifies
+                                  how AZs should be selected if there are more AZs
+
+                                  than specified by AvailabilityZoneUsageLimit. Ordered
+                                  selects alphabetically, Random randomly.'
+                                enum:
+                                - Ordered
+                                - Random
+                                type: string
+                              availabilityZoneUsageLimit:
+                                default: 3
+                                description: 'AvailabilityZoneUsageLimit specifies
+                                  the maximum number of availability zones
+
+                                  that should be used when automatically creating
+                                  VSwitches. Defaults to 3.'
+                                minimum: 1
+                                type: integer
+                              cidrBlock:
+                                description: CIDRBlock is the CIDR block for the VPC.
+                                  Defaults to 10.0.0.0/16.
+                                type: string
+                              eipAllocation:
+                                description: 'EIPAllocation configures how Elastic
+                                  IP addresses are allocated for
+
+                                  NAT gateways and SLBs in this VPC.'
+                                properties:
+                                  bandwidth:
+                                    default: 5
+                                    description: Bandwidth is the maximum bandwidth
+                                      in Mbps.
+                                    format: int64
+                                    minimum: 1
+                                    type: integer
+                                  internetChargeType:
+                                    default: PayByTraffic
+                                    description: InternetChargeType is the billing
+                                      method for the EIP (PayByTraffic, PayByBandwidth).
+                                    enum:
+                                    - PayByTraffic
+                                    - PayByBandwidth
+                                    type: string
+                                  isp:
+                                    description: 'ISP is the Internet Service Provider.
+                                      Valid values: BGP (multi-line) and BGP_PRO (premium
+                                      multi-line).'
+                                    enum:
+                                    - BGP
+                                    - BGP_PRO
+                                    type: string
+                                type: object
+                              emptyDefaultSecurityGroupRules:
+                                description: 'EmptyDefaultSecurityGroupRules specifies
+                                  whether the default VPC security group''s
+
+                                  ingress and egress rules should be removed. The
+                                  default security group allows all
+
+                                  intra-group traffic and is a potential attack surface.
+
+                                  NOTE: This only applies when the VPC is managed
+                                  by the controller.'
+                                type: boolean
+                              id:
+                                description: ID is the VPC ID. If left empty, a new
+                                  VPC will be created.
+                                type: string
+                              natGateway:
+                                description: 'NATGateway configures the NAT gateway
+                                  for the VPC.
+
+                                  If unset, a NAT gateway will be created with default
+                                  settings for managed VPCs.'
+                                properties:
+                                  internetChargeType:
+                                    default: PayByLcu
+                                    description: InternetChargeType is the billing
+                                      method for the NAT gateway.
+                                    enum:
+                                    - PayByLcu
+                                    - PayBySpec
+                                    type: string
+                                  natType:
+                                    default: Enhanced
+                                    description: NATType is the type of NAT gateway
+                                      (Enhanced is the current standard).
+                                    enum:
+                                    - Enhanced
+                                    type: string
+                                  vswitchId:
+                                    description: 'VSwitchID is the VSwitch where the
+                                      NAT gateway is placed.
+
+                                      If unset, one will be selected from the public
+                                      VSwitches.'
+                                    type: string
+                                type: object
+                              secondaryCidrBlocks:
+                                description: 'SecondaryCIDRBlocks are additional CIDR
+                                  blocks to be associated with the VPC.
+
+                                  Useful for CNI pod network separation (e.g. Terway
+                                  ENI mode).'
+                                items:
+                                  type: string
+                                type: array
+                              tags:
+                                additionalProperties:
+                                  type: string
+                                description: Tags is a collection of tags on the VPC.
+                                type: object
+                              vrouterId:
+                                description: 'VRouterID is the ID of the VRouter associated
+                                  with the VPC.
+
+                                  This is automatically created when a VPC is created.
+                                  READ ONLY.'
+                                type: string
+                              vswitchSchema:
+                                default: PreferPrivate
+                                description: 'VSwitchSchema specifies how CIDRBlock
+                                  should be divided on VSwitches depending
+
+                                  on the number of AZs. PreferPrivate allocates more
+                                  VSwitches to private subnets.'
+                                enum:
+                                - PreferPrivate
+                                - PreferPublic
+                                type: string
+                            type: object
+                          vswitches:
+                            description: VSwitches configuration for the cluster.
+                              Maps to AWS Subnets.
+                            items:
+                              description: VSwitchSpec configures an AliCloud VSwitch
+                                (maps to AWS Subnet).
+                              properties:
+                                cidrBlock:
+                                  description: CIDRBlock is the CIDR block for the
+                                    VSwitch.
+                                  type: string
+                                description:
+                                  description: Description is a human-readable description
+                                    of the VSwitch.
+                                  maxLength: 256
+                                  type: string
+                                id:
+                                  description: 'ID defines a unique identifier to
+                                    reference this VSwitch.
+
+                                    When the VPC is managed and you''d like the provider
+                                    to create a VSwitch,
+
+                                    the id can be set to any placeholder value that
+                                    does not start with `vsw-`;
+
+                                    upon creation, the actual VSwitch ID will be populated
+                                    in ResourceID.'
+                                  type: string
+                                ipv6CidrBlock:
+                                  description: 'IPv6CIDRBlock is the IPv6 CIDR block
+                                    for the VSwitch.
+
+                                    A VSwitch can have both an IPv4 and an IPv6 address.'
+                                  type: string
+                                isPublic:
+                                  description: IsPublic defines whether the VSwitch
+                                    has internet access (via NAT gateway).
+                                  type: boolean
+                                natGatewayID:
+                                  description: 'NATGatewayID is the NAT gateway associated
+                                    with this VSwitch (public VSwitches only).
+
+                                    Ignored unless the VSwitch is managed by the provider,
+                                    in which case this is set
+
+                                    on the public VSwitch where the NAT gateway resides.
+                                    It is then used to determine
+
+                                    routes for private VSwitches in the same AZ.'
+                                  type: string
+                                resourceID:
+                                  description: 'ResourceID is the VSwitch identifier
+                                    from AliCloud, READ ONLY.
+
+                                    This field is populated when the provider manages
+                                    the VSwitch.'
+                                  type: string
+                                routeTableID:
+                                  description: RouteTableID is the route table associated
+                                    with this VSwitch.
+                                  type: string
+                                tags:
+                                  additionalProperties:
+                                    type: string
+                                  description: Tags is a collection of tags on the
+                                    VSwitch.
+                                  type: object
+                                zoneID:
+                                  description: ZoneID is the availability zone for
+                                    the VSwitch.
+                                  type: string
+                              required:
+                              - id
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - id
+                            x-kubernetes-list-type: map
+                        type: object
+                      ossBucket:
+                        description: OSSBucket configures a supporting OSS bucket
+                          for this cluster (e.g. for Ignition bootstrap).
+                        properties:
+                          bestEffortDeleteObjects:
+                            description: 'BestEffortDeleteObjects defines whether
+                              access/permission errors during
+
+                              object deletion should be ignored.'
+                            type: boolean
+                          name:
+                            description: Name defines name of OSS Bucket to be created.
+                            maxLength: 63
+                            minLength: 3
+                            type: string
+                          presignedURLDuration:
+                            description: PresignedURLDuration defines the duration
+                              for which presigned URLs are valid.
+                            format: int64
+                            type: integer
+                        required:
+                        - name
+                        type: object
+                      region:
+                        description: Region is the AliCloud region the cluster lives
+                          in (e.g. cn-hangzhou, cn-shanghai).
+                        type: string
+                      secondaryControlPlaneLoadBalancer:
+                        description: 'SecondaryControlPlaneLoadBalancer is an additional
+                          load balancer that can be
+
+                          used for the control plane. An example use case is to have
+                          a separate internal
+
+                          load balancer for internal traffic and a separate external
+                          load balancer for
+
+                          external traffic.'
+                        properties:
+                          additionalListeners:
+                            description: AdditionalListeners sets additional listeners
+                              for the SLB.
+                            items:
+                              description: SLBListenerSpec defines a listener on the
+                                SLB.
+                              properties:
+                                backendServerPort:
+                                  description: BackendServerPort is the backend server
+                                    port.
+                                  format: int64
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                                healthCheck:
+                                  description: HealthCheck sets optional custom health
+                                    check configuration for this listener.
+                                  properties:
+                                    healthyThreshold:
+                                      description: HealthyThreshold is the number
+                                        of successes before marking healthy.
+                                      format: int64
+                                      maximum: 10
+                                      minimum: 2
+                                      type: integer
+                                    intervalSeconds:
+                                      description: IntervalSeconds is the time between
+                                        health checks.
+                                      format: int64
+                                      maximum: 50
+                                      minimum: 1
+                                      type: integer
+                                    timeoutSeconds:
+                                      description: TimeoutSeconds is the health check
+                                        timeout.
+                                      format: int64
+                                      maximum: 300
+                                      minimum: 1
+                                      type: integer
+                                    unhealthyThreshold:
+                                      description: UnhealthyThreshold is the number
+                                        of failures before marking unhealthy.
+                                      format: int64
+                                      maximum: 10
+                                      minimum: 2
+                                      type: integer
+                                  type: object
+                                port:
+                                  description: Port is the listener port.
+                                  format: int64
+                                  maximum: 65535
+                                  minimum: 1
+                                  type: integer
+                                protocol:
+                                  default: tcp
+                                  description: Protocol is the listener protocol (tcp,
+                                    udp, http, https).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - http
+                                  - https
+                                  type: string
+                              required:
+                              - backendServerPort
+                              - port
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - port
+                            x-kubernetes-list-type: map
+                          crossZoneLoadBalancing:
+                            description: 'CrossZoneLoadBalancing enables cross-zone
+                              load balancing for the SLB.
+
+                              Defaults to false.'
+                            type: boolean
+                          healthCheck:
+                            description: HealthCheck sets custom health check configuration.
+                            properties:
+                              healthyThreshold:
+                                description: HealthyThreshold is the number of successes
+                                  before marking healthy.
+                                format: int64
+                                maximum: 10
+                                minimum: 2
+                                type: integer
+                              intervalSeconds:
+                                description: IntervalSeconds is the time between health
+                                  checks.
+                                format: int64
+                                maximum: 50
+                                minimum: 1
+                                type: integer
+                              timeoutSeconds:
+                                description: TimeoutSeconds is the health check timeout.
+                                format: int64
+                                maximum: 300
+                                minimum: 1
+                                type: integer
+                              unhealthyThreshold:
+                                description: UnhealthyThreshold is the number of failures
+                                  before marking unhealthy.
+                                format: int64
+                                maximum: 10
+                                minimum: 2
+                                type: integer
+                            type: object
+                          healthCheckProtocol:
+                            description: HealthCheckProtocol sets the protocol type
+                              for SLB health check target.
+                            enum:
+                            - tcp
+                            - http
+                            type: string
+                          ingressRules:
+                            description: IngressRules sets the ingress rules for the
+                              control plane load balancer.
+                            items:
+                              description: IngressRule defines a single inbound rule
+                                for a security group.
+                              properties:
+                                cidrBlocks:
+                                  description: CidrBlocks is the list of CIDR blocks
+                                    to allow.
+                                  items:
+                                    type: string
+                                  type: array
+                                description:
+                                  description: Description provides a description
+                                    for the ingress rule.
+                                  type: string
+                                fromPort:
+                                  description: FromPort is the start of port range.
+                                  format: int64
+                                  type: integer
+                                natGatewayIPsSource:
+                                  description: NATGatewayIPsSource indicates use of
+                                    NAT gateway IPs as the source for the ingress
+                                    rule.
+                                  type: boolean
+                                protocol:
+                                  description: Protocol is the protocol for the rule
+                                    (tcp, udp, icmp, gre, all).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - icmp
+                                  - gre
+                                  - all
+                                  type: string
+                                sourceSecurityGroupIDs:
+                                  description: SourceSecurityGroupIDs is a list of
+                                    source security group IDs.
+                                  items:
+                                    type: string
+                                  type: array
+                                sourceSecurityGroupRoles:
+                                  description: 'SourceSecurityGroupRoles allows referencing
+                                    security groups by role.
+
+                                    The field will be combined with SourceSecurityGroupIDs
+                                    if specified.'
+                                  items:
+                                    description: SecurityGroupRole defines the role
+                                      of a security group.
+                                    enum:
+                                    - bastion
+                                    - node
+                                    - controlplane
+                                    - apiserver-lb
+                                    - lb
+                                    type: string
+                                  type: array
+                                toPort:
+                                  description: ToPort is the end of port range.
+                                  format: int64
+                                  type: integer
+                              required:
+                              - description
+                              - fromPort
+                              - protocol
+                              - toPort
+                              type: object
+                            type: array
+                          name:
+                            description: Name sets the name of the SLB. Must be unique
+                              within the region.
+                            maxLength: 80
+                            type: string
+                          scheme:
+                            default: internet
+                            description: Scheme sets the scheme of the load balancer
+                              (defaults to internet).
+                            enum:
+                            - internet
+                            - intranet
+                            type: string
+                          vswitchIds:
+                            description: VSwitchIDs sets the VSwitches that should
+                              be applied to the control plane load balancer.
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true

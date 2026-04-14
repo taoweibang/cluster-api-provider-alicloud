@@ -1,0 +1,35 @@
+# Build artifacts
+bin/
+out/
+cover.out
+
+# Go tools
+hack/tools/bin/
+
+# Corporate / CA bundles — never commit certificate material.
+# Use hack/drill/corp-ca.env.example as a template for local configuration.
+corp-ca-bundle.pem
+sslfwd-trust-bundle.pem
+hack/drill/corp-ca.env
+*.local.pem
+
+# BYO infrastructure IDs written by hack/drill/provision-byo-infra.sh.
+# Contains AliCloud resource IDs (no secrets), but is environment-specific.
+hack/drill/byo-infra.env
+
+# Docker build context staging (managed by make docker-build)
+.docker-ca-context/sslfwd-trust-bundle.pem
+
+# Helm chart dependency downloads
+hack/charts/capali/charts/
+hack/charts/capali/Chart.lock
+
+_artifacts/
+
+AGENTS.md
+.cursor
+
+CLAUDE.md
+.claude/
+
+cluster-api-provider-alicloud

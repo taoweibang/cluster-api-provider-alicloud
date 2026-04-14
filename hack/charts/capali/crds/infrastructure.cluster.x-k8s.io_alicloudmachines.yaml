@@ -1,0 +1,451 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.18.0
+  name: alicloudmachines.infrastructure.cluster.x-k8s.io
+  labels:
+    cluster.x-k8s.io/v1beta1: v1beta2
+    cluster.x-k8s.io/v1beta2: v1beta2
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: AliCloudMachine
+    listKind: AliCloudMachineList
+    plural: alicloudmachines
+    shortNames:
+    - acm
+    singular: alicloudmachine
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: Cluster to which this AliCloudMachine belongs
+      jsonPath: .metadata.labels.cluster\.x-k8s\.io/cluster-name
+      name: Cluster
+      type: string
+    - description: ECS instance state
+      jsonPath: .status.instanceState
+      name: State
+      type: string
+    - description: Machine ready status
+      jsonPath: .status.ready
+      name: Ready
+      type: string
+    - description: ECS instance ID
+      jsonPath: .spec.providerID
+      name: InstanceID
+      type: string
+    - description: Machine object which owns this AliCloudMachine
+      jsonPath: .metadata.ownerReferences[?(@.kind=="Machine")].name
+      name: Machine
+      type: string
+    name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: AliCloudMachine is the schema for AliCloud ECS machines.
+        properties:
+          apiVersion:
+            description: 'APIVersion defines the versioned schema of this representation
+              of an object.
+
+              Servers should convert recognized schemas to the latest internal value,
+              and
+
+              may reject unrecognized values.
+
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources'
+            type: string
+          kind:
+            description: 'Kind is a string value representing the REST resource this
+              object represents.
+
+              Servers may infer this from the endpoint the client submits requests
+              to.
+
+              Cannot be updated.
+
+              In CamelCase.
+
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds'
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AliCloudMachineSpec defines the desired state of an AliCloud
+              ECS instance.
+            properties:
+              additionalSecurityGroups:
+                description: AdditionalSecurityGroups is an array of references to
+                  security groups that should be applied to the instance.
+                items:
+                  description: AliCloudResourceReference is a reference to a specific
+                    AliCloud resource by ID.
+                  properties:
+                    id:
+                      description: ID of resource.
+                      type: string
+                  type: object
+                type: array
+              additionalTags:
+                additionalProperties:
+                  type: string
+                description: AdditionalTags is an optional set of tags to add to an
+                  instance.
+                type: object
+              cloudInit:
+                description: CloudInit defines options related to cloud-init bootstrapping.
+                properties:
+                  insecureSkipSecretsManager:
+                    description: InsecureSkipSecretsManager, when set to true will
+                      not use a secret backend for userdata.
+                    type: boolean
+                type: object
+              dataDisks:
+                description: DataDisks configures additional data disks.
+                items:
+                  description: Disk encapsulates the configuration options for a disk.
+                  properties:
+                    category:
+                      description: Category is the disk category (cloud_essd, cloud_ssd,
+                        cloud_efficiency, cloud).
+                      enum:
+                      - cloud_essd
+                      - cloud_ssd
+                      - cloud_efficiency
+                      - cloud
+                      - cloud_essd_entry
+                      type: string
+                    deviceName:
+                      description: DeviceName is the device name (e.g. /dev/xvda).
+                      type: string
+                    encrypted:
+                      description: Encrypted specifies whether the disk is encrypted.
+                      type: boolean
+                    iops:
+                      description: IOPS is the number of IOPS requested for the disk.
+                        Only applicable to certain categories.
+                      format: int64
+                      type: integer
+                    kmsKeyID:
+                      description: KMSKeyID is the KMS key to use for disk encryption.
+                      type: string
+                    performanceLevel:
+                      description: PerformanceLevel is the performance level for ESSD
+                        (PL0, PL1, PL2, PL3).
+                      enum:
+                      - PL0
+                      - PL1
+                      - PL2
+                      - PL3
+                      type: string
+                    size:
+                      description: Size specifies disk size in GiB.
+                      format: int64
+                      minimum: 20
+                      type: integer
+                    snapshotId:
+                      description: SnapshotID is an optional snapshot to create the
+                        disk from.
+                      type: string
+                  required:
+                  - size
+                  type: object
+                type: array
+              deploymentSetId:
+                description: 'DeploymentSetID specifies the deployment set to place
+                  this instance in.
+
+                  Deployment sets ensure instances are distributed across different
+                  physical servers
+
+                  for high availability (similar to AWS Placement Groups).'
+                type: string
+              imageID:
+                description: ImageID is the AliCloud image ID to use for this instance.
+                type: string
+              imageLookupFormat:
+                description: 'ImageLookupFormat is the image naming format to look
+                  up the image for this
+
+                  machine. It will be ignored if an explicit ImageID is set. Supports
+
+                  substitutions for {{.BaseOS}} and {{.K8sVersion}}.'
+                type: string
+              imageLookupOSType:
+                description: 'ImageLookupOSType is the name of the base operating
+                  system to use for
+
+                  image lookup when ImageID is not set.'
+                type: string
+              imageLookupOwner:
+                description: ImageLookupOwner is the image owner alias for image lookup
+                  (e.g. system, self, others).
+                type: string
+              instanceID:
+                description: InstanceID is the ECS instance ID for this machine.
+                type: string
+              instanceType:
+                description: InstanceType is the ECS instance type (e.g. ecs.g7.xlarge).
+                minLength: 2
+                type: string
+              internetAccessible:
+                description: InternetAccessible configures public internet access
+                  for the instance.
+                properties:
+                  internetChargeType:
+                    description: InternetChargeType is the billing method for network
+                      usage (PayByTraffic, PayByBandwidth).
+                    enum:
+                    - PayByTraffic
+                    - PayByBandwidth
+                    type: string
+                  internetMaxBandwidthOut:
+                    description: InternetMaxBandwidthOut is the maximum outbound public
+                      bandwidth (Mbit/s).
+                    format: int64
+                    type: integer
+                type: object
+              keyPairName:
+                description: KeyPairName is the name of the SSH key pair to attach.
+                type: string
+              networkInterfaces:
+                description: NetworkInterfaces is a list of ENIs to associate with
+                  the instance.
+                items:
+                  type: string
+                maxItems: 2
+                type: array
+              providerID:
+                description: ProviderID is the unique identifier as specified by the
+                  cloud provider.
+                type: string
+              publicIP:
+                description: 'PublicIP specifies whether the instance should get a
+                  public IP.
+
+                  Precedence: 1. This field if set, 2. Cluster setting, 3. VSwitch
+                  default.'
+                type: boolean
+              ramRoleName:
+                description: RAMRoleName is the name of the RAM instance role to assign
+                  to the instance.
+                type: string
+              securityGroupIDs:
+                description: SecurityGroupIDs are the security groups to associate
+                  with the instance.
+                items:
+                  type: string
+                type: array
+              securityGroupOverrides:
+                additionalProperties:
+                  type: string
+                description: SecurityGroupOverrides is an optional set of security
+                  groups to use for the node.
+                type: object
+              spotPriceLimit:
+                description: 'SpotPriceLimit is the maximum price per hour for spot
+                  instances (decimal string, e.g. "0.05").
+
+                  Serialized as string because OpenAPI/CRD does not reliably support
+                  float across tooling.'
+                type: string
+              spotStrategy:
+                description: SpotStrategy is the spot instance strategy (NoSpot, SpotWithPriceLimit,
+                  SpotAsPriceGo).
+                enum:
+                - NoSpot
+                - SpotWithPriceLimit
+                - SpotAsPriceGo
+                type: string
+              systemDisk:
+                description: SystemDisk configures the system disk.
+                properties:
+                  category:
+                    description: Category is the disk category (cloud_essd, cloud_ssd,
+                      cloud_efficiency, cloud).
+                    enum:
+                    - cloud_essd
+                    - cloud_ssd
+                    - cloud_efficiency
+                    - cloud
+                    - cloud_essd_entry
+                    type: string
+                  deviceName:
+                    description: DeviceName is the device name (e.g. /dev/xvda).
+                    type: string
+                  encrypted:
+                    description: Encrypted specifies whether the disk is encrypted.
+                    type: boolean
+                  iops:
+                    description: IOPS is the number of IOPS requested for the disk.
+                      Only applicable to certain categories.
+                    format: int64
+                    type: integer
+                  kmsKeyID:
+                    description: KMSKeyID is the KMS key to use for disk encryption.
+                    type: string
+                  performanceLevel:
+                    description: PerformanceLevel is the performance level for ESSD
+                      (PL0, PL1, PL2, PL3).
+                    enum:
+                    - PL0
+                    - PL1
+                    - PL2
+                    - PL3
+                    type: string
+                  size:
+                    description: Size specifies disk size in GiB.
+                    format: int64
+                    minimum: 20
+                    type: integer
+                  snapshotId:
+                    description: SnapshotID is an optional snapshot to create the
+                      disk from.
+                    type: string
+                required:
+                - size
+                type: object
+              uncompressedUserData:
+                description: 'UncompressedUserData mirrors CAPA/AWSMachine: when false,
+                  bootstrap data is gzip-compressed before
+
+                  Base64 encoding (recommended for large kubeadm cloud-config). When
+                  true, raw data is sent (must stay
+
+                  within Alibaba ECS 32 KiB pre-Base64 limit). When nil, gzip is applied
+                  only if the payload exceeds that limit.'
+                type: boolean
+              vswitchID:
+                description: VSwitchID is the VSwitch to place this instance in.
+                type: string
+            required:
+            - instanceType
+            type: object
+          status:
+            description: AliCloudMachineStatus defines the observed state of AliCloudMachine.
+            properties:
+              addresses:
+                description: Addresses contains the instance associated addresses.
+                items:
+                  description: MachineAddress contains information for the node's
+                    address.
+                  properties:
+                    address:
+                      description: address is the machine address.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    type:
+                      description: type is the machine address type, one of Hostname,
+                        ExternalIP, InternalIP, ExternalDNS or InternalDNS.
+                      enum:
+                      - Hostname
+                      - ExternalIP
+                      - InternalIP
+                      - ExternalDNS
+                      - InternalDNS
+                      type: string
+                  required:
+                  - address
+                  - type
+                  type: object
+                type: array
+              conditions:
+                description: Conditions defines current service state of the AliCloudMachine.
+                items:
+                  description: Condition defines an observation of a Cluster API resource
+                    operational state.
+                  properties:
+                    lastTransitionTime:
+                      description: 'lastTransitionTime is the last time the condition
+                        transitioned from one status to another.
+
+                        This should be when the underlying condition changed. If that
+                        is not known, then using the time when
+
+                        the API field changed is acceptable.'
+                      format: date-time
+                      type: string
+                    message:
+                      description: 'message is a human readable message indicating
+                        details about the transition.
+
+                        This field may be empty.'
+                      maxLength: 10240
+                      minLength: 1
+                      type: string
+                    reason:
+                      description: 'reason is the reason for the condition''s last
+                        transition in CamelCase.
+
+                        The specific API may choose whether or not this field is considered
+                        a guaranteed API.
+
+                        This field may be empty.'
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    severity:
+                      description: 'severity provides an explicit classification of
+                        Reason code, so the users or machines can immediately
+
+                        understand the current situation and act accordingly.
+
+                        The Severity field MUST be set only when Status=False.'
+                      maxLength: 32
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      type: string
+                    type:
+                      description: 'type of condition in CamelCase or in foo.example.com/CamelCase.
+
+                        Many .condition.type values are consistent across resources
+                        like Available, but because arbitrary conditions
+
+                        can be useful (see .node.status.conditions), the ability to
+                        deconflict is important.'
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - status
+                  - type
+                  type: object
+                type: array
+              failureMessage:
+                description: FailureMessage will be set when there is a terminal problem
+                  reconciling.
+                type: string
+              failureReason:
+                description: FailureReason will be set when there is a terminal problem
+                  reconciling.
+                type: string
+              initialization:
+                description: Initialization carries v1beta2 contract fields read by
+                  cluster-api core.
+                properties:
+                  provisioned:
+                    description: Provisioned is true when the ECS instance exists
+                      and is ready for bootstrap.
+                    type: boolean
+                type: object
+              instanceState:
+                description: InstanceState is the state of the ECS instance.
+                type: string
+              interruptible:
+                description: Interruptible reports that this machine is using spot
+                  instances.
+                type: boolean
+              ready:
+                description: Ready is true when the provider resource is ready.
+                type: boolean
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

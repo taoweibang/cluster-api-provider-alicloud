@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- manager.yaml
+  # Must match the image repository in manager.yaml (kustomize matches on name, tag is rewritten).
+images:
+- name: docker.io/webbertao/cluster-api-alicloud-controller
+  newName: docker.io/webbertao/cluster-api-alicloud-controller
+  newTag: dev

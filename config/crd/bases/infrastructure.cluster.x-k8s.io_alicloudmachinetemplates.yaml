@@ -1,0 +1,305 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.18.0
+  name: alicloudmachinetemplates.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: AliCloudMachineTemplate
+    listKind: AliCloudMachineTemplateList
+    plural: alicloudmachinetemplates
+    shortNames:
+    - acmt
+    singular: alicloudmachinetemplate
+  scope: Namespaced
+  versions:
+  - name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: AliCloudMachineTemplate is the schema for AliCloud machine templates.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AliCloudMachineTemplateSpec defines the desired state of
+              AliCloudMachineTemplate.
+            properties:
+              template:
+                description: AliCloudMachineTemplateResource defines the spec and
+                  metadata for AliCloudMachineTemplate.
+                properties:
+                  metadata:
+                    type: object
+                  spec:
+                    description: AliCloudMachineSpec defines the desired state of
+                      an AliCloud ECS instance.
+                    properties:
+                      additionalSecurityGroups:
+                        description: AdditionalSecurityGroups is an array of references
+                          to security groups that should be applied to the instance.
+                        items:
+                          description: AliCloudResourceReference is a reference to
+                            a specific AliCloud resource by ID.
+                          properties:
+                            id:
+                              description: ID of resource.
+                              type: string
+                          type: object
+                        type: array
+                      additionalTags:
+                        additionalProperties:
+                          type: string
+                        description: AdditionalTags is an optional set of tags to
+                          add to an instance.
+                        type: object
+                      cloudInit:
+                        description: CloudInit defines options related to cloud-init
+                          bootstrapping.
+                        properties:
+                          insecureSkipSecretsManager:
+                            description: InsecureSkipSecretsManager, when set to true
+                              will not use a secret backend for userdata.
+                            type: boolean
+                        type: object
+                      dataDisks:
+                        description: DataDisks configures additional data disks.
+                        items:
+                          description: Disk encapsulates the configuration options
+                            for a disk.
+                          properties:
+                            category:
+                              description: Category is the disk category (cloud_essd,
+                                cloud_ssd, cloud_efficiency, cloud).
+                              enum:
+                              - cloud_essd
+                              - cloud_ssd
+                              - cloud_efficiency
+                              - cloud
+                              - cloud_essd_entry
+                              type: string
+                            deviceName:
+                              description: DeviceName is the device name (e.g. /dev/xvda).
+                              type: string
+                            encrypted:
+                              description: Encrypted specifies whether the disk is
+                                encrypted.
+                              type: boolean
+                            iops:
+                              description: IOPS is the number of IOPS requested for
+                                the disk. Only applicable to certain categories.
+                              format: int64
+                              type: integer
+                            kmsKeyID:
+                              description: KMSKeyID is the KMS key to use for disk
+                                encryption.
+                              type: string
+                            performanceLevel:
+                              description: PerformanceLevel is the performance level
+                                for ESSD (PL0, PL1, PL2, PL3).
+                              enum:
+                              - PL0
+                              - PL1
+                              - PL2
+                              - PL3
+                              type: string
+                            size:
+                              description: Size specifies disk size in GiB.
+                              format: int64
+                              minimum: 20
+                              type: integer
+                            snapshotId:
+                              description: SnapshotID is an optional snapshot to create
+                                the disk from.
+                              type: string
+                          required:
+                          - size
+                          type: object
+                        type: array
+                      deploymentSetId:
+                        description: |-
+                          DeploymentSetID specifies the deployment set to place this instance in.
+                          Deployment sets ensure instances are distributed across different physical servers
+                          for high availability (similar to AWS Placement Groups).
+                        type: string
+                      imageID:
+                        description: ImageID is the AliCloud image ID to use for this
+                          instance.
+                        type: string
+                      imageLookupFormat:
+                        description: |-
+                          ImageLookupFormat is the image naming format to look up the image for this
+                          machine. It will be ignored if an explicit ImageID is set. Supports
+                          substitutions for {{.BaseOS}} and {{.K8sVersion}}.
+                        type: string
+                      imageLookupOSType:
+                        description: |-
+                          ImageLookupOSType is the name of the base operating system to use for
+                          image lookup when ImageID is not set.
+                        type: string
+                      imageLookupOwner:
+                        description: ImageLookupOwner is the image owner alias for
+                          image lookup (e.g. system, self, others).
+                        type: string
+                      instanceID:
+                        description: InstanceID is the ECS instance ID for this machine.
+                        type: string
+                      instanceType:
+                        description: InstanceType is the ECS instance type (e.g. ecs.g7.xlarge).
+                        minLength: 2
+                        type: string
+                      internetAccessible:
+                        description: InternetAccessible configures public internet
+                          access for the instance.
+                        properties:
+                          internetChargeType:
+                            description: InternetChargeType is the billing method
+                              for network usage (PayByTraffic, PayByBandwidth).
+                            enum:
+                            - PayByTraffic
+                            - PayByBandwidth
+                            type: string
+                          internetMaxBandwidthOut:
+                            description: InternetMaxBandwidthOut is the maximum outbound
+                              public bandwidth (Mbit/s).
+                            format: int64
+                            type: integer
+                        type: object
+                      keyPairName:
+                        description: KeyPairName is the name of the SSH key pair to
+                          attach.
+                        type: string
+                      networkInterfaces:
+                        description: NetworkInterfaces is a list of ENIs to associate
+                          with the instance.
+                        items:
+                          type: string
+                        maxItems: 2
+                        type: array
+                      providerID:
+                        description: ProviderID is the unique identifier as specified
+                          by the cloud provider.
+                        type: string
+                      publicIP:
+                        description: |-
+                          PublicIP specifies whether the instance should get a public IP.
+                          Precedence: 1. This field if set, 2. Cluster setting, 3. VSwitch default.
+                        type: boolean
+                      ramRoleName:
+                        description: RAMRoleName is the name of the RAM instance role
+                          to assign to the instance.
+                        type: string
+                      securityGroupIDs:
+                        description: SecurityGroupIDs are the security groups to associate
+                          with the instance.
+                        items:
+                          type: string
+                        type: array
+                      securityGroupOverrides:
+                        additionalProperties:
+                          type: string
+                        description: SecurityGroupOverrides is an optional set of
+                          security groups to use for the node.
+                        type: object
+                      spotPriceLimit:
+                        description: |-
+                          SpotPriceLimit is the maximum price per hour for spot instances (decimal string, e.g. "0.05").
+                          Serialized as string because OpenAPI/CRD does not reliably support float across tooling.
+                        type: string
+                      spotStrategy:
+                        description: SpotStrategy is the spot instance strategy (NoSpot,
+                          SpotWithPriceLimit, SpotAsPriceGo).
+                        enum:
+                        - NoSpot
+                        - SpotWithPriceLimit
+                        - SpotAsPriceGo
+                        type: string
+                      systemDisk:
+                        description: SystemDisk configures the system disk.
+                        properties:
+                          category:
+                            description: Category is the disk category (cloud_essd,
+                              cloud_ssd, cloud_efficiency, cloud).
+                            enum:
+                            - cloud_essd
+                            - cloud_ssd
+                            - cloud_efficiency
+                            - cloud
+                            - cloud_essd_entry
+                            type: string
+                          deviceName:
+                            description: DeviceName is the device name (e.g. /dev/xvda).
+                            type: string
+                          encrypted:
+                            description: Encrypted specifies whether the disk is encrypted.
+                            type: boolean
+                          iops:
+                            description: IOPS is the number of IOPS requested for
+                              the disk. Only applicable to certain categories.
+                            format: int64
+                            type: integer
+                          kmsKeyID:
+                            description: KMSKeyID is the KMS key to use for disk encryption.
+                            type: string
+                          performanceLevel:
+                            description: PerformanceLevel is the performance level
+                              for ESSD (PL0, PL1, PL2, PL3).
+                            enum:
+                            - PL0
+                            - PL1
+                            - PL2
+                            - PL3
+                            type: string
+                          size:
+                            description: Size specifies disk size in GiB.
+                            format: int64
+                            minimum: 20
+                            type: integer
+                          snapshotId:
+                            description: SnapshotID is an optional snapshot to create
+                              the disk from.
+                            type: string
+                        required:
+                        - size
+                        type: object
+                      uncompressedUserData:
+                        description: |-
+                          UncompressedUserData mirrors CAPA/AWSMachine: when false, bootstrap data is gzip-compressed before
+                          Base64 encoding (recommended for large kubeadm cloud-config). When true, raw data is sent (must stay
+                          within Alibaba ECS 32 KiB pre-Base64 limit). When nil, gzip is applied only if the payload exceeds that limit.
+                        type: boolean
+                      vswitchID:
+                        description: VSwitchID is the VSwitch to place this instance
+                          in.
+                        type: string
+                    required:
+                    - instanceType
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true

@@ -1,0 +1,644 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.18.0
+  name: alicloudmanagedcontrolplanetemplates.controlplane.cluster.x-k8s.io
+spec:
+  group: controlplane.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: AliCloudManagedControlPlaneTemplate
+    listKind: AliCloudManagedControlPlaneTemplateList
+    plural: alicloudmanagedcontrolplanetemplates
+    shortNames:
+    - acmcpt
+    singular: alicloudmanagedcontrolplanetemplate
+  scope: Namespaced
+  versions:
+  - name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          AliCloudManagedControlPlaneTemplate is the schema for ACK managed control plane templates.
+          It is used with ClusterClass to create AliCloudManagedControlPlane objects.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AliCloudManagedControlPlaneTemplateSpec defines the desired
+              state of AliCloudManagedControlPlaneTemplate.
+            properties:
+              template:
+                description: AliCloudManagedControlPlaneTemplateResource describes
+                  the data needed to create an AliCloudManagedControlPlane from a
+                  template.
+                properties:
+                  metadata:
+                    description: Standard object's metadata.
+                    type: object
+                  spec:
+                    description: AliCloudManagedControlPlaneSpec defines the desired
+                      state of an ACK cluster.
+                    properties:
+                      ackClusterID:
+                        description: |-
+                          ACKClusterID allows you to specify the ID of an existing ACK cluster.
+                          If not specified, a new cluster will be created based on the namespace and name.
+                        type: string
+                      additionalTags:
+                        additionalProperties:
+                          type: string
+                        description: AdditionalTags is an optional set of tags to
+                          add to AliCloud resources managed by this control plane.
+                        type: object
+                      addons:
+                        description: Addons defines ACK cluster addons to manage (e.g.
+                          coredns, kube-proxy, terway-eniip).
+                        items:
+                          description: ACKAddon describes an ACK component to install
+                            or manage.
+                          properties:
+                            config:
+                              description: Config is an optional JSON/YAML configuration
+                                for the addon.
+                              type: string
+                            name:
+                              description: Name is the name of the addon (e.g. "coredns",
+                                "kube-proxy", "terway-eniip").
+                              minLength: 1
+                              type: string
+                            version:
+                              description: |-
+                                Version is the version of the addon. If empty, the default version for the
+                                cluster's Kubernetes version is used.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                      associateOIDCProvider:
+                        description: |-
+                          AssociateOIDCProvider enables RRSA (RAM Roles for Service Accounts) / OIDC for the cluster.
+                          When enabled, an OIDC provider is created to allow pod-level RAM roles.
+                        type: boolean
+                      clusterType:
+                        default: ManagedKubernetes
+                        description: |-
+                          ClusterType defines the type of ACK cluster to create.
+                          Defaults to ManagedKubernetes.
+                        enum:
+                        - ManagedKubernetes
+                        - ServerlessKubernetes
+                        type: string
+                      controlPlaneEndpoint:
+                        description: |-
+                          ControlPlaneEndpoint represents the endpoint used to communicate with the control plane.
+                          This is set by the controller after the ACK cluster is created.
+                        properties:
+                          host:
+                            description: host is the hostname on which the API server
+                              is serving.
+                            maxLength: 512
+                            type: string
+                          port:
+                            description: port is the port on which the API server
+                              is serving.
+                            format: int32
+                            type: integer
+                        required:
+                        - host
+                        - port
+                        type: object
+                      deletionProtection:
+                        description: |-
+                          DeletionProtection enables cluster deletion protection.
+                          When true, the cluster cannot be deleted from the ACK console or via API
+                          until protection is explicitly disabled. Recommended for production clusters.
+                          Defaults to false.
+                        type: boolean
+                      endpointAccess:
+                        description: EndpointAccess configures public and private
+                          API server endpoint access.
+                        properties:
+                          private:
+                            description: Private enables access to the ACK API server
+                              from within the VPC.
+                            type: boolean
+                          public:
+                            description: Public enables access to the ACK API server
+                              from the internet.
+                            type: boolean
+                        type: object
+                      identityRef:
+                        description: |-
+                          IdentityRef is a reference to an AliCloud identity to use when reconciling this control plane.
+                          If no identity is specified, the default controller identity will be used.
+                        properties:
+                          kind:
+                            description: Kind of the identity.
+                            enum:
+                            - AliCloudClusterControllerIdentity
+                            - AliCloudClusterRoleIdentity
+                            - AliCloudClusterStaticIdentity
+                            type: string
+                          name:
+                            description: Name of the identity.
+                            minLength: 1
+                            type: string
+                        required:
+                        - kind
+                        - name
+                        type: object
+                      logging:
+                        description: Logging configures control plane component logging.
+                        properties:
+                          apiServer:
+                            description: APIServer enables API server logging.
+                            type: boolean
+                          audit:
+                            description: Audit enables audit logging.
+                            type: boolean
+                          controllerManager:
+                            description: ControllerManager enables controller manager
+                              logging.
+                            type: boolean
+                          scheduler:
+                            description: Scheduler enables scheduler logging.
+                            type: boolean
+                        type: object
+                      network:
+                        description: NetworkSpec encapsulates all things related to
+                          AliCloud network.
+                        properties:
+                          additionalControlPlaneIngressRules:
+                            description: AdditionalControlPlaneIngressRules is an
+                              optional set of ingress rules to add to the control
+                              plane.
+                            items:
+                              description: IngressRule defines a single inbound rule
+                                for a security group.
+                              properties:
+                                cidrBlocks:
+                                  description: CidrBlocks is the list of CIDR blocks
+                                    to allow.
+                                  items:
+                                    type: string
+                                  type: array
+                                description:
+                                  description: Description provides a description
+                                    for the ingress rule.
+                                  type: string
+                                fromPort:
+                                  description: FromPort is the start of port range.
+                                  format: int64
+                                  type: integer
+                                natGatewayIPsSource:
+                                  description: NATGatewayIPsSource indicates use of
+                                    NAT gateway IPs as the source for the ingress
+                                    rule.
+                                  type: boolean
+                                protocol:
+                                  description: Protocol is the protocol for the rule
+                                    (tcp, udp, icmp, gre, all).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - icmp
+                                  - gre
+                                  - all
+                                  type: string
+                                sourceSecurityGroupIDs:
+                                  description: SourceSecurityGroupIDs is a list of
+                                    source security group IDs.
+                                  items:
+                                    type: string
+                                  type: array
+                                sourceSecurityGroupRoles:
+                                  description: |-
+                                    SourceSecurityGroupRoles allows referencing security groups by role.
+                                    The field will be combined with SourceSecurityGroupIDs if specified.
+                                  items:
+                                    description: SecurityGroupRole defines the role
+                                      of a security group.
+                                    enum:
+                                    - bastion
+                                    - node
+                                    - controlplane
+                                    - apiserver-lb
+                                    - lb
+                                    type: string
+                                  type: array
+                                toPort:
+                                  description: ToPort is the end of port range.
+                                  format: int64
+                                  type: integer
+                              required:
+                              - description
+                              - fromPort
+                              - protocol
+                              - toPort
+                              type: object
+                            type: array
+                          additionalNodeIngressRules:
+                            description: AdditionalNodeIngressRules is an optional
+                              set of ingress rules to add to every node.
+                            items:
+                              description: IngressRule defines a single inbound rule
+                                for a security group.
+                              properties:
+                                cidrBlocks:
+                                  description: CidrBlocks is the list of CIDR blocks
+                                    to allow.
+                                  items:
+                                    type: string
+                                  type: array
+                                description:
+                                  description: Description provides a description
+                                    for the ingress rule.
+                                  type: string
+                                fromPort:
+                                  description: FromPort is the start of port range.
+                                  format: int64
+                                  type: integer
+                                natGatewayIPsSource:
+                                  description: NATGatewayIPsSource indicates use of
+                                    NAT gateway IPs as the source for the ingress
+                                    rule.
+                                  type: boolean
+                                protocol:
+                                  description: Protocol is the protocol for the rule
+                                    (tcp, udp, icmp, gre, all).
+                                  enum:
+                                  - tcp
+                                  - udp
+                                  - icmp
+                                  - gre
+                                  - all
+                                  type: string
+                                sourceSecurityGroupIDs:
+                                  description: SourceSecurityGroupIDs is a list of
+                                    source security group IDs.
+                                  items:
+                                    type: string
+                                  type: array
+                                sourceSecurityGroupRoles:
+                                  description: |-
+                                    SourceSecurityGroupRoles allows referencing security groups by role.
+                                    The field will be combined with SourceSecurityGroupIDs if specified.
+                                  items:
+                                    description: SecurityGroupRole defines the role
+                                      of a security group.
+                                    enum:
+                                    - bastion
+                                    - node
+                                    - controlplane
+                                    - apiserver-lb
+                                    - lb
+                                    type: string
+                                  type: array
+                                toPort:
+                                  description: ToPort is the end of port range.
+                                  format: int64
+                                  type: integer
+                              required:
+                              - description
+                              - fromPort
+                              - protocol
+                              - toPort
+                              type: object
+                            type: array
+                          cni:
+                            description: CNI configuration.
+                            properties:
+                              cniIngressRules:
+                                description: |-
+                                  CNIIngressRules specify rules to apply to control plane and worker node security groups.
+                                  The source for the rule will be set to control plane and worker security group IDs.
+                                items:
+                                  description: CNIIngressRule defines an ingress rule
+                                    for CNI requirements.
+                                  properties:
+                                    description:
+                                      type: string
+                                    fromPort:
+                                      format: int64
+                                      type: integer
+                                    protocol:
+                                      description: SecurityGroupProtocol defines security
+                                        group protocol types.
+                                      type: string
+                                    toPort:
+                                      format: int64
+                                      type: integer
+                                  required:
+                                  - description
+                                  - fromPort
+                                  - protocol
+                                  - toPort
+                                  type: object
+                                type: array
+                            type: object
+                          nodePortIngressRuleCidrBlocks:
+                            description: |-
+                              NodePortIngressRuleCidrBlocks is an optional set of CIDR blocks to allow traffic to nodes' NodePort services.
+                              If none are specified, all IPs are allowed to connect.
+                            items:
+                              type: string
+                            type: array
+                          securityGroupOverrides:
+                            additionalProperties:
+                              type: string
+                            description: SecurityGroupOverrides allows specifying
+                              existing security groups by role.
+                            type: object
+                          vpc:
+                            description: VPC configuration for the cluster.
+                            properties:
+                              availabilityZoneSelection:
+                                default: Ordered
+                                description: |-
+                                  AvailabilityZoneSelection specifies how AZs should be selected if there are more AZs
+                                  than specified by AvailabilityZoneUsageLimit. Ordered selects alphabetically, Random randomly.
+                                enum:
+                                - Ordered
+                                - Random
+                                type: string
+                              availabilityZoneUsageLimit:
+                                default: 3
+                                description: |-
+                                  AvailabilityZoneUsageLimit specifies the maximum number of availability zones
+                                  that should be used when automatically creating VSwitches. Defaults to 3.
+                                minimum: 1
+                                type: integer
+                              cidrBlock:
+                                description: CIDRBlock is the CIDR block for the VPC.
+                                  Defaults to 10.0.0.0/16.
+                                type: string
+                              eipAllocation:
+                                description: |-
+                                  EIPAllocation configures how Elastic IP addresses are allocated for
+                                  NAT gateways and SLBs in this VPC.
+                                properties:
+                                  bandwidth:
+                                    default: 5
+                                    description: Bandwidth is the maximum bandwidth
+                                      in Mbps.
+                                    format: int64
+                                    minimum: 1
+                                    type: integer
+                                  internetChargeType:
+                                    default: PayByTraffic
+                                    description: InternetChargeType is the billing
+                                      method for the EIP (PayByTraffic, PayByBandwidth).
+                                    enum:
+                                    - PayByTraffic
+                                    - PayByBandwidth
+                                    type: string
+                                  isp:
+                                    description: 'ISP is the Internet Service Provider.
+                                      Valid values: BGP (multi-line) and BGP_PRO (premium
+                                      multi-line).'
+                                    enum:
+                                    - BGP
+                                    - BGP_PRO
+                                    type: string
+                                type: object
+                              emptyDefaultSecurityGroupRules:
+                                description: |-
+                                  EmptyDefaultSecurityGroupRules specifies whether the default VPC security group's
+                                  ingress and egress rules should be removed. The default security group allows all
+                                  intra-group traffic and is a potential attack surface.
+                                  NOTE: This only applies when the VPC is managed by the controller.
+                                type: boolean
+                              id:
+                                description: ID is the VPC ID. If left empty, a new
+                                  VPC will be created.
+                                type: string
+                              natGateway:
+                                description: |-
+                                  NATGateway configures the NAT gateway for the VPC.
+                                  If unset, a NAT gateway will be created with default settings for managed VPCs.
+                                properties:
+                                  internetChargeType:
+                                    default: PayByLcu
+                                    description: InternetChargeType is the billing
+                                      method for the NAT gateway.
+                                    enum:
+                                    - PayByLcu
+                                    - PayBySpec
+                                    type: string
+                                  natType:
+                                    default: Enhanced
+                                    description: NATType is the type of NAT gateway
+                                      (Enhanced is the current standard).
+                                    enum:
+                                    - Enhanced
+                                    type: string
+                                  vswitchId:
+                                    description: |-
+                                      VSwitchID is the VSwitch where the NAT gateway is placed.
+                                      If unset, one will be selected from the public VSwitches.
+                                    type: string
+                                type: object
+                              secondaryCidrBlocks:
+                                description: |-
+                                  SecondaryCIDRBlocks are additional CIDR blocks to be associated with the VPC.
+                                  Useful for CNI pod network separation (e.g. Terway ENI mode).
+                                items:
+                                  type: string
+                                type: array
+                              tags:
+                                additionalProperties:
+                                  type: string
+                                description: Tags is a collection of tags on the VPC.
+                                type: object
+                              vrouterId:
+                                description: |-
+                                  VRouterID is the ID of the VRouter associated with the VPC.
+                                  This is automatically created when a VPC is created. READ ONLY.
+                                type: string
+                              vswitchSchema:
+                                default: PreferPrivate
+                                description: |-
+                                  VSwitchSchema specifies how CIDRBlock should be divided on VSwitches depending
+                                  on the number of AZs. PreferPrivate allocates more VSwitches to private subnets.
+                                enum:
+                                - PreferPrivate
+                                - PreferPublic
+                                type: string
+                            type: object
+                          vswitches:
+                            description: VSwitches configuration for the cluster.
+                              Maps to AWS Subnets.
+                            items:
+                              description: VSwitchSpec configures an AliCloud VSwitch
+                                (maps to AWS Subnet).
+                              properties:
+                                cidrBlock:
+                                  description: CIDRBlock is the CIDR block for the
+                                    VSwitch.
+                                  type: string
+                                description:
+                                  description: Description is a human-readable description
+                                    of the VSwitch.
+                                  maxLength: 256
+                                  type: string
+                                id:
+                                  description: |-
+                                    ID defines a unique identifier to reference this VSwitch.
+                                    When the VPC is managed and you'd like the provider to create a VSwitch,
+                                    the id can be set to any placeholder value that does not start with `vsw-`;
+                                    upon creation, the actual VSwitch ID will be populated in ResourceID.
+                                  type: string
+                                ipv6CidrBlock:
+                                  description: |-
+                                    IPv6CIDRBlock is the IPv6 CIDR block for the VSwitch.
+                                    A VSwitch can have both an IPv4 and an IPv6 address.
+                                  type: string
+                                isPublic:
+                                  description: IsPublic defines whether the VSwitch
+                                    has internet access (via NAT gateway).
+                                  type: boolean
+                                natGatewayID:
+                                  description: |-
+                                    NATGatewayID is the NAT gateway associated with this VSwitch (public VSwitches only).
+                                    Ignored unless the VSwitch is managed by the provider, in which case this is set
+                                    on the public VSwitch where the NAT gateway resides. It is then used to determine
+                                    routes for private VSwitches in the same AZ.
+                                  type: string
+                                resourceID:
+                                  description: |-
+                                    ResourceID is the VSwitch identifier from AliCloud, READ ONLY.
+                                    This field is populated when the provider manages the VSwitch.
+                                  type: string
+                                routeTableID:
+                                  description: RouteTableID is the route table associated
+                                    with this VSwitch.
+                                  type: string
+                                tags:
+                                  additionalProperties:
+                                    type: string
+                                  description: Tags is a collection of tags on the
+                                    VSwitch.
+                                  type: object
+                                zoneID:
+                                  description: ZoneID is the availability zone for
+                                    the VSwitch.
+                                  type: string
+                              required:
+                              - id
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - id
+                            x-kubernetes-list-type: map
+                        type: object
+                      podCIDR:
+                        description: |-
+                          PodCIDR is the CIDR block for pod IP addresses.
+                          Defaults to 172.20.0.0/16 if not specified.
+                        type: string
+                      podVSwitchIDs:
+                        description: |-
+                          PodVSwitchIDs is the list of VSwitch IDs dedicated to Pod ENIs when using Terway CNI.
+                          Required when the addons list includes "terway-eniip" or "terway-eni".
+                          These VSwitches must be in the same VPC but can be in different availability zones.
+                        items:
+                          type: string
+                        type: array
+                      proxyMode:
+                        default: ipvs
+                        description: |-
+                          ProxyMode sets the kube-proxy service forwarding mode for the ACK cluster.
+                          Valid values are "iptables" (default) and "ipvs".
+                          IPVS is recommended for clusters with many services (>1000) for better performance.
+                        enum:
+                        - iptables
+                        - ipvs
+                        type: string
+                      region:
+                        description: Region is the AliCloud region the cluster lives
+                          in (e.g. cn-hangzhou, cn-shanghai).
+                        minLength: 1
+                        type: string
+                      serviceCIDR:
+                        description: |-
+                          ServiceCIDR is the CIDR block for service IP addresses.
+                          Defaults to 172.21.0.0/20 if not specified.
+                        type: string
+                      slsLogging:
+                        description: |-
+                          SLSLogging configures Alibaba Cloud Log Service (SLS) integration for the cluster.
+                          When enabled, cluster control plane and application logs are collected into an SLS project.
+                        properties:
+                          enabled:
+                            description: |-
+                              Enabled enables SLS log collection for the cluster.
+                              When true, a SLS project is created (or reused) to store control plane and application logs.
+                            type: boolean
+                          projectName:
+                            description: |-
+                              ProjectName is the name of the SLS project to use.
+                              If empty, ACK creates a project automatically (named k8s-log-<clusterID>).
+                            type: string
+                        type: object
+                      tags:
+                        description: |-
+                          Tags is a list of key-value tags to attach to the ACK cluster resource.
+                          These tags appear in the ACK console and can be used for cost allocation and resource management.
+                        items:
+                          description: ACKTag is a key-value tag for ACK cluster resources.
+                          properties:
+                            key:
+                              description: Key is the tag key.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is the tag value.
+                              type: string
+                          required:
+                          - key
+                          type: object
+                        type: array
+                      timezone:
+                        description: |-
+                          Timezone sets the timezone for the ACK cluster nodes (e.g. "Asia/Shanghai").
+                          If empty, the region default is used.
+                        type: string
+                      version:
+                        description: |-
+                          Version defines the desired Kubernetes version for the ACK cluster.
+                          Must be a version supported by ACK (e.g. "1.28.9-aliyun.1").
+                        minLength: 2
+                        pattern: ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-zA-Z0-9.]+)?$
+                        type: string
+                    required:
+                    - region
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true

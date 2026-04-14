@@ -1,0 +1,97 @@
+/*
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package webhooks
+
+import (
+	"context"
+	"fmt"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	infrav1 "sigs.k8s.io/cluster-api-provider-alicloud/v2/api/v1beta2"
+)
+
+// AliCloudClusterStaticIdentityWebhook implements webhooks for AliCloudClusterStaticIdentity.
+type AliCloudClusterStaticIdentityWebhook struct{}
+
+var (
+	_ webhook.CustomValidator = &AliCloudClusterStaticIdentityWebhook{}
+	_ webhook.CustomDefaulter = &AliCloudClusterStaticIdentityWebhook{}
+)
+
+func (w *AliCloudClusterStaticIdentityWebhook) SetupWebhookWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewWebhookManagedBy(mgr).
+		For(&infrav1.AliCloudClusterStaticIdentity{}).
+		WithValidator(w).
+		WithDefaulter(w).
+		Complete()
+}
+
+func (w *AliCloudClusterStaticIdentityWebhook) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
+	r, ok := obj.(*infrav1.AliCloudClusterStaticIdentity)
+	if !ok {
+		return nil, fmt.Errorf("expected AliCloudClusterStaticIdentity but got %T", obj)
+	}
+
+	if r.Spec.SecretRef == "" {
+		return nil, field.Invalid(field.NewPath("spec", "secretRef"), r.Spec.SecretRef, "secretRef is required")
+	}
+
+	if r.Spec.AllowedNamespaces != nil {
+		if _, err := metav1.LabelSelectorAsSelector(&r.Spec.AllowedNamespaces.Selector); err != nil {
+			return nil, field.Invalid(field.NewPath("spec", "allowedNamespaces", "selector"), r.Spec.AllowedNamespaces.Selector, err.Error())
+		}
+	}
+
+	return nil, nil
+}
+
+func (w *AliCloudClusterStaticIdentityWebhook) ValidateUpdate(_ context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
+	newR, ok := newObj.(*infrav1.AliCloudClusterStaticIdentity)
+	if !ok {
+		return nil, fmt.Errorf("expected AliCloudClusterStaticIdentity but got %T", newObj)
+	}
+
+	oldR, ok := oldObj.(*infrav1.AliCloudClusterStaticIdentity)
+	if !ok {
+		return nil, apierrors.NewBadRequest(fmt.Sprintf("expected AliCloudClusterStaticIdentity but got %T", oldObj))
+	}
+
+	if oldR.Spec.SecretRef != newR.Spec.SecretRef {
+		return nil, field.Invalid(field.NewPath("spec", "secretRef"), newR.Spec.SecretRef, "field cannot be updated")
+	}
+
+	if newR.Spec.AllowedNamespaces != nil {
+		if _, err := metav1.LabelSelectorAsSelector(&newR.Spec.AllowedNamespaces.Selector); err != nil {
+			return nil, field.Invalid(field.NewPath("spec", "allowedNamespaces", "selector"), newR.Spec.AllowedNamespaces.Selector, err.Error())
+		}
+	}
+
+	return nil, nil
+}
+
+func (w *AliCloudClusterStaticIdentityWebhook) ValidateDelete(_ context.Context, _ runtime.Object) (admission.Warnings, error) {
+	return nil, nil
+}
+
+func (w *AliCloudClusterStaticIdentityWebhook) Default(_ context.Context, _ runtime.Object) error {
+	return nil
+}

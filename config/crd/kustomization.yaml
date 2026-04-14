@@ -1,0 +1,40 @@
+# This kustomization.yaml is not intended to be run by itself,
+# since it depends on service name and namespace that are out of this kustomize package.
+# It should be run by config/
+#
+# Required by Cluster API so conversion webhooks can resolve InfraCluster refs across contract versions.
+# See https://cluster-api.sigs.k8s.io/developer/providers/contracts/overview#api-version-labels
+labels:
+  - pairs:
+      cluster.x-k8s.io/v1beta1: v1beta2
+      cluster.x-k8s.io/v1beta2: v1beta2
+resources:
+- bases/infrastructure.cluster.x-k8s.io_alicloudclusters.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudmachines.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudmachinetemplates.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudclustertemplates.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudclustercontrolleridentities.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudclusterroleidentities.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudclusterstaticidentities.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudmanagedclusters.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudmanagedclustertemplates.yaml
+- bases/infrastructure.cluster.x-k8s.io_alicloudmanagedmachinepools.yaml
+- bases/controlplane.cluster.x-k8s.io_alicloudmanagedcontrolplanes.yaml
+- bases/controlplane.cluster.x-k8s.io_alicloudmanagedcontrolplanetemplates.yaml
+# +kubebuilder:scaffold:crdkustomizeresource
+
+patchesStrategicMerge:
+# [WEBHOOK] patches for enabling the conversion webhook for each CRD
+# - patches/webhook_in_alicloudclusters.yaml
+# - patches/webhook_in_alicloudmachines.yaml
+# - patches/webhook_in_alicloudmachinetemplates.yaml
+# +kubebuilder:scaffold:crdkustomizewebhookpatch
+
+# [CERTMANAGER] patches for enabling the CA injection for each CRD
+# - patches/cainjection_in_alicloudclusters.yaml
+# - patches/cainjection_in_alicloudmachines.yaml
+# - patches/cainjection_in_alicloudmachinetemplates.yaml
+# +kubebuilder:scaffold:crdkustomizecainjectionpatch
+
+configurations:
+- kustomizeconfig.yaml

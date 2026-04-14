@@ -1,0 +1,4 @@
+# This directive should be removed when vars are removed from this
+# kustomization
+varReference:
+- path: metadata/annotations

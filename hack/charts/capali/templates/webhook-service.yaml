@@ -1,0 +1,15 @@
+{{- if .Values.webhook.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "capali.webhookServiceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "capali.labels" . | nindent 4 }}
+spec:
+  ports:
+    - port: 443
+      targetPort: webhook-server
+  selector:
+    {{- include "capali.selectorLabels" . | nindent 4 }}
+{{- end }}

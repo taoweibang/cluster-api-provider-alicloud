@@ -1,0 +1,105 @@
+# -- Controller image settings
+image:
+  repository: docker.io/webbertao/cluster-api-alicloud-controller
+  tag: latest
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+# -- Feature gates passed to the controller manager
+featureGates: "ACK=true,MachinePool=true,AutoControllerIdentityCreator=true"
+
+# -- Log verbosity level
+logLevel: 0
+
+# -- Diagnostics / metrics endpoint
+diagnostics:
+  address: ":8443"
+  insecure: false
+
+# -- Alibaba Cloud credentials for the controller
+credentials:
+  # -- Create the credentials secret via Helm (set false to manage externally)
+  create: false
+  # -- Name of the credentials secret
+  secretName: capali-manager-credentials
+  # -- Access key ID (only used when credentials.create=true)
+  accessKeyID: ""
+  # -- Access key secret (only used when credentials.create=true)
+  accessKeySecret: ""
+
+# -- Webhook configuration
+webhook:
+  enabled: true
+
+# -- cert-manager self-signed issuer + certificate for webhook TLS
+certManager:
+  enabled: true
+
+# -- Pod-level security context
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Container-level security context
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  runAsUser: 65532
+  runAsGroup: 65532
+
+# -- Resource requests/limits for the controller container
+resources: {}
+  # limits:
+  #   cpu: 500m
+  #   memory: 256Mi
+  # requests:
+  #   cpu: 100m
+  #   memory: 128Mi
+
+# -- Node selector for controller pods
+nodeSelector: {}
+
+# -- Tolerations for controller pods
+tolerations:
+  - effect: NoSchedule
+    key: node-role.kubernetes.io/master
+  - effect: NoSchedule
+    key: node-role.kubernetes.io/control-plane
+
+# -- Affinity rules for controller pods
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 10
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+      - weight: 10
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/master
+              operator: Exists
+
+# -- cluster-api-operator subchart values
+capi-operator:
+  enabled: true
+  # Explicitly declare core CAPI providers so the operator provisions them.
+  # CAPALI itself is deployed by this chart's own templates (not via the
+  # operator), so infrastructure is left empty.
+  core:
+    cluster-api: {}
+  bootstrap:
+    kubeadm: {}
+  controlPlane:
+    kubeadm: {}
+  addon:
+    helm: {}
+  infrastructure: {}
+  configSecret:
+    name: capali-manager-credentials
+    namespace: capali-system

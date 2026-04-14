@@ -1,0 +1,27 @@
+{{/*
+When the cluster-api-operator subchart is enabled, this InfrastructureProvider
+CR registers CAPALI with the operator. The operator does NOT manage CAPALI's
+lifecycle (CRDs, Deployment, etc. are deployed by this chart's own templates),
+but the CR makes the provider visible in the operator inventory.
+
+Because CAPALI is not yet published in the official clusterctl provider list,
+we set managerSpec to point at the controller Deployment already deployed by
+this chart, and leave fetchConfig empty so the operator does not try to
+download provider components.
+*/}}
+{{- if (index .Values "capi-operator" "enabled") }}
+apiVersion: operator.cluster.x-k8s.io/v1alpha2
+kind: InfrastructureProvider
+metadata:
+  name: alicloud
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "capali.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "1"
+spec:
+  configSecret:
+    name: {{ .Values.credentials.secretName }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -1,0 +1,132 @@
+# ACK (Alibaba Container Service for Kubernetes) managed cluster template.
+#
+# Required clusterctl variables:
+#   CLUSTER_NAME                      - Name of the cluster
+#   ALICLOUD_REGION                   - AliCloud region (e.g. cn-hangzhou)
+#   KUBERNETES_VERSION                - ACK Kubernetes version (e.g. 1.34.3-aliyun.1)
+#   ALICLOUD_ACK_NODE_INSTANCE_TYPE   - ECS instance type for worker nodes (e.g. ecs.c6t.xlarge)
+#   ALICLOUD_VSWITCH_IDS              - VSwitch ID for nodes (e.g. vsw-xxx)
+#   WORKER_MACHINE_COUNT              - Number of worker nodes (default: 2)
+#
+# Optional variables:
+#   ALICLOUD_VPC_ID                   - Existing VPC ID (if empty, a new VPC is created)
+#   ALICLOUD_ACK_CLUSTER_TYPE         - ACK cluster type: ManagedKubernetes (default)
+#   ALICLOUD_ACK_IMAGE_TYPE           - OS image type: AliyunLinux3ContainerOptimized (default)
+#   ALICLOUD_ACK_KEY_PAIR_NAME        - ECS key pair name for SSH access to worker nodes (optional)
+#   ALICLOUD_ACK_PROXY_MODE           - kube-proxy mode: ipvs (default) or iptables
+#   ALICLOUD_ACK_TIMEZONE             - Node timezone, e.g. Asia/Shanghai (default)
+#   ALICLOUD_ACK_POD_VSWITCH_ID       - VSwitch ID for Terway pod ENIs (required for terway-eniip, can be same as node VSwitch)
+#   ALICLOUD_ACK_SERVICE_CIDR         - Service CIDR (default: 10.96.0.0/16)
+#   ALICLOUD_ACK_DELETION_PROTECTION  - Enable cluster deletion protection: true or false (default: false)
+#   ALICLOUD_ACK_SLS_ENABLED          - Enable SLS log collection: true or false (default: false)
+#   ALICLOUD_ACK_SLS_PROJECT          - SLS project name (optional, ACK auto-creates k8s-log-<clusterID> if empty)
+#
+# CNI network plugin:
+#   This template uses Terway (ENI multi-IP mode) — recommended for production on Alibaba Cloud.
+#   podVSwitchIDs can be the same VSwitch as nodes when IPs are sufficient.
+#   To use Flannel (overlay) instead: remove podVSwitchIDs/serviceCIDR and
+#   replace terway-eniip with flannel in the addons list.
+#
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: "${CLUSTER_NAME}"
+  namespace: default
+spec:
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: AliCloudManagedControlPlane
+    name: "${CLUSTER_NAME}-control-plane"
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: AliCloudManagedCluster
+    name: "${CLUSTER_NAME}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudManagedCluster
+metadata:
+  name: "${CLUSTER_NAME}"
+  namespace: default
+spec: {}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: AliCloudManagedControlPlane
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+  namespace: default
+spec:
+  region: "${ALICLOUD_REGION}"
+  version: "${KUBERNETES_VERSION}"
+  clusterType: "${ALICLOUD_ACK_CLUSTER_TYPE}"
+  network:
+    vpc:
+      id: "${ALICLOUD_VPC_ID}"
+    vswitches:
+    - id: "${ALICLOUD_VSWITCH_IDS}"
+  endpointAccess:
+    public: true
+    private: true
+  # kube-proxy service forwarding mode: ipvs (recommended) or iptables.
+  proxyMode: "${ALICLOUD_ACK_PROXY_MODE}"
+  # Node timezone.
+  timezone: "${ALICLOUD_ACK_TIMEZONE}"
+  # Service CIDR — must not overlap with VPC CIDR.
+  serviceCIDR: "${ALICLOUD_ACK_SERVICE_CIDR}"
+  # Pod VSwitches required by Terway ENI multi-IP mode.
+  podVSwitchIDs:
+  - "${ALICLOUD_ACK_POD_VSWITCH_ID}"
+  # Cluster-level resource tags visible in the ACK console.
+  tags:
+  - key: "managed-by"
+    value: "cluster-api"
+  - key: "cluster"
+    value: "${CLUSTER_NAME}"
+  # Cluster deletion protection — prevents accidental deletion from the console or API.
+  deletionProtection: ${ALICLOUD_ACK_DELETION_PROTECTION}
+  # SLS log collection — enable to stream control plane and application logs to Log Service.
+  slsLogging:
+    enabled: ${ALICLOUD_ACK_SLS_ENABLED}
+    projectName: "${ALICLOUD_ACK_SLS_PROJECT}"
+  # CNI: Terway ENI multi-IP mode (recommended for production).
+  # Requires podVSwitchIDs. For Flannel: remove podVSwitchIDs/serviceCIDR,
+  # replace terway-eniip with flannel.
+  addons:
+  - name: terway-eniip
+  - name: nginx-ingress-controller
+    config: '{"IngressSlbNetworkType":"internet"}'
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachinePool
+metadata:
+  name: "${CLUSTER_NAME}-worker-pool"
+  namespace: default
+spec:
+  clusterName: "${CLUSTER_NAME}"
+  replicas: ${WORKER_MACHINE_COUNT}
+  template:
+    spec:
+      clusterName: "${CLUSTER_NAME}"
+      bootstrap:
+        dataSecretName: ""
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: AliCloudManagedMachinePool
+        name: "${CLUSTER_NAME}-worker-pool"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: AliCloudManagedMachinePool
+metadata:
+  name: "${CLUSTER_NAME}-worker-pool"
+  namespace: default
+spec:
+  instanceTypes:
+  - "${ALICLOUD_ACK_NODE_INSTANCE_TYPE}"
+  vswitchIDs:
+  - "${ALICLOUD_VSWITCH_IDS}"
+  imageType: "${ALICLOUD_ACK_IMAGE_TYPE}"
+  instanceChargeType: PostPaid
+  keyPairName: "${ALICLOUD_ACK_KEY_PAIR_NAME}"
+  scaling:
+    minSize: 1
+    maxSize: 10

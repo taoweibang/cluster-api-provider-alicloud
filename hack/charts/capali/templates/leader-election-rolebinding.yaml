@@ -1,0 +1,15 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "capali.fullname" . }}-leader-elect-rolebinding
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "capali.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "capali.fullname" . }}-leader-elect-role
+subjects:
+- kind: ServiceAccount
+  name: {{ include "capali.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}

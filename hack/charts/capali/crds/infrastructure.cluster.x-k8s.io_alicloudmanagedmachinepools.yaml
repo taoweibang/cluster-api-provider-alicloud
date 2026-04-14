@@ -1,0 +1,298 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.18.0
+  labels:
+    cluster.x-k8s.io/v1beta1: v1beta2
+    cluster.x-k8s.io/v1beta2: v1beta2
+  name: alicloudmanagedmachinepools.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: AliCloudManagedMachinePool
+    listKind: AliCloudManagedMachinePoolList
+    plural: alicloudmanagedmachinepools
+    shortNames:
+    - acmmp
+    singular: alicloudmanagedmachinepool
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: Cluster to which this pool belongs
+      jsonPath: .metadata.labels.cluster\.x-k8s\.io/cluster-name
+      name: Cluster
+      type: string
+    - description: Node pool is ready
+      jsonPath: .status.ready
+      name: Ready
+      type: string
+    - description: ACK Node Pool ID
+      jsonPath: .status.nodePoolID
+      name: NodePoolID
+      type: string
+    - description: Number of nodes
+      jsonPath: .status.replicas
+      name: Replicas
+      type: integer
+    name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: 'AliCloudManagedMachinePool is the schema for ACK managed node
+          pools.
+
+          It maps to an ACK node pool and manages ECS instances that join an ACK cluster
+          as worker nodes.'
+        properties:
+          apiVersion:
+            description: 'APIVersion defines the versioned schema of this representation
+              of an object.
+
+              Servers should convert recognized schemas to the latest internal value,
+              and
+
+              may reject unrecognized values.
+
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources'
+            type: string
+          kind:
+            description: 'Kind is a string value representing the REST resource this
+              object represents.
+
+              Servers may infer this from the endpoint the client submits requests
+              to.
+
+              Cannot be updated.
+
+              In CamelCase.
+
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds'
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AliCloudManagedMachinePoolSpec defines the desired state
+              of AliCloudManagedMachinePool.
+            properties:
+              additionalTags:
+                additionalProperties:
+                  type: string
+                description: AdditionalTags is an optional set of AliCloud tags to
+                  add to the node pool resources.
+                type: object
+              imageType:
+                default: AliyunLinux4ContainerOptimized
+                description: ImageType is the OS image type for node pool instances.
+                enum:
+                - AliyunLinux
+                - AliyunLinux3
+                - AliyunLinux3Pro
+                - AliyunLinux3ContainerOptimized
+                - AliyunLinux4ContainerOptimized
+                - CentOS
+                - Windows
+                - WindowsCore
+                - ContainerOS
+                - ContainerOSGPU
+                - Ubuntu
+                type: string
+              instanceChargeType:
+                default: PostPaid
+                description: InstanceChargeType is the billing method for node pool
+                  instances.
+                enum:
+                - PostPaid
+                - PrePaid
+                - Spot
+                type: string
+              instanceTypes:
+                description: 'InstanceTypes is the list of ECS instance types for
+                  the node pool.
+
+                  ACK will use these types for capacity allocation.'
+                items:
+                  type: string
+                minItems: 1
+                type: array
+              keyPairName:
+                description: 'KeyPairName is the name of the ECS key pair to attach
+                  to node pool instances.
+
+                  When set, the key pair enables SSH access to the worker nodes.
+
+                  The key pair must already exist in the AliCloud region.'
+                type: string
+              labels:
+                additionalProperties:
+                  type: string
+                description: Labels are the Kubernetes labels to apply to nodes in
+                  this pool.
+                type: object
+              nodePoolName:
+                description: 'NodePoolName is the name of the ACK node pool.
+
+                  If not specified, a name will be generated from the cluster and
+                  machine pool names.'
+                type: string
+              providerIDList:
+                description: 'ProviderIDList is the list of provider IDs for the nodes
+                  in this pool.
+
+                  This field is set by the controller.'
+                items:
+                  type: string
+                type: array
+              scaling:
+                description: Scaling configures autoscaling for the node pool.
+                properties:
+                  maxSize:
+                    description: MaxSize is the maximum number of nodes in the node
+                      pool.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  minSize:
+                    description: MinSize is the minimum number of nodes in the node
+                      pool.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                type: object
+              taints:
+                description: Taints are the Kubernetes taints to apply to nodes in
+                  this pool.
+                items:
+                  description: 'The node this Taint is attached to has the "effect"
+                    on
+
+                    any pod that does not tolerate the Taint.'
+                  properties:
+                    effect:
+                      description: 'Required. The effect of the taint on pods
+
+                        that do not tolerate the taint.
+
+                        Valid effects are NoSchedule, PreferNoSchedule and NoExecute.'
+                      type: string
+                    key:
+                      description: Required. The taint key to be applied to a node.
+                      type: string
+                    timeAdded:
+                      description: 'TimeAdded represents the time at which the taint
+                        was added.
+
+                        It is only written for NoExecute taints.'
+                      format: date-time
+                      type: string
+                    value:
+                      description: The taint value corresponding to the taint key.
+                      type: string
+                  required:
+                  - effect
+                  - key
+                  type: object
+                type: array
+              vswitchIDs:
+                description: 'VSwitchIDs is the list of VSwitch IDs to use for the
+                  node pool.
+
+                  Nodes are distributed across these VSwitches.'
+                items:
+                  type: string
+                type: array
+            required:
+            - instanceTypes
+            type: object
+          status:
+            description: AliCloudManagedMachinePoolStatus defines the observed state
+              of AliCloudManagedMachinePool.
+            properties:
+              conditions:
+                description: Conditions defines current state of the AliCloudManagedMachinePool.
+                items:
+                  description: Condition defines an observation of a Cluster API resource
+                    operational state.
+                  properties:
+                    lastTransitionTime:
+                      description: 'lastTransitionTime is the last time the condition
+                        transitioned from one status to another.
+
+                        This should be when the underlying condition changed. If that
+                        is not known, then using the time when
+
+                        the API field changed is acceptable.'
+                      format: date-time
+                      type: string
+                    message:
+                      description: 'message is a human readable message indicating
+                        details about the transition.
+
+                        This field may be empty.'
+                      maxLength: 10240
+                      minLength: 1
+                      type: string
+                    reason:
+                      description: 'reason is the reason for the condition''s last
+                        transition in CamelCase.
+
+                        The specific API may choose whether or not this field is considered
+                        a guaranteed API.
+
+                        This field may be empty.'
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    severity:
+                      description: 'severity provides an explicit classification of
+                        Reason code, so the users or machines can immediately
+
+                        understand the current situation and act accordingly.
+
+                        The Severity field MUST be set only when Status=False.'
+                      maxLength: 32
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      type: string
+                    type:
+                      description: 'type of condition in CamelCase or in foo.example.com/CamelCase.
+
+                        Many .condition.type values are consistent across resources
+                        like Available, but because arbitrary conditions
+
+                        can be useful (see .node.status.conditions), the ability to
+                        deconflict is important.'
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - status
+                  - type
+                  type: object
+                type: array
+              failureMessage:
+                description: FailureMessage indicates a message describing the failure.
+                type: string
+              failureReason:
+                description: FailureReason indicates the reason for failure, if any.
+                type: string
+              nodePoolID:
+                description: NodePoolID is the ID of the ACK node pool.
+                type: string
+              ready:
+                description: Ready indicates that the node pool is ready.
+                type: boolean
+              replicas:
+                description: Replicas is the number of nodes currently provisioned
+                  in the node pool.
+                format: int32
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
