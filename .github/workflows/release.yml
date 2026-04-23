@@ -1,0 +1,149 @@
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Repository Actions secrets (Docker Hub push): DOCKERHUB_USERNAME, DOCKERHUB_TOKEN.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  GO_VERSION: "1.24.0"
+  REGISTRY: docker.io
+  IMAGE_NAME: webbertao/cluster-api-alicloud-controller
+  HELM_CHART_DIR: hack/charts/capali
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare Docker CA context
+        run: mkdir -p .docker-ca-context && touch .docker-ca-context/sslfwd-trust-bundle.pem
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "image=${REGISTRY}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          LDFLAGS="-s -w -X sigs.k8s.io/cluster-api-provider-alicloud/v2/version.gitVersion=${TAG}"
+          echo "ldflags=${LDFLAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push controller image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          build-args: |
+            builder_image=golang:${{ env.GO_VERSION }}
+            goproxy=https://proxy.golang.org,direct
+            INSTALL_TRUST_BUNDLE=0
+            LDFLAGS=${{ steps.meta.outputs.ldflags }}
+
+  release-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Set version
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build clusteralicloudadm (linux/amd64, linux/arm64)
+        env:
+          VERSION: ${{ steps.ver.outputs.tag }}
+          GOPROXY: https://proxy.golang.org,direct
+        run: |
+          set -eux
+          LDFLAGS="-s -w -X sigs.k8s.io/cluster-api-provider-alicloud/v2/version.gitVersion=${VERSION}"
+          mkdir -p bin
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "${LDFLAGS}" \
+            -o bin/clusteralicloudadm-linux-amd64 ./cmd/clusteralicloudadm
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "${LDFLAGS}" \
+            -o bin/clusteralicloudadm-linux-arm64 ./cmd/clusteralicloudadm
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+
+      - name: Package Helm chart
+        env:
+          SEMVER: ${{ steps.ver.outputs.semver }}
+        run: |
+          set -eux
+          helm dependency update "${HELM_CHART_DIR}"
+          helm package "${HELM_CHART_DIR}" --version "${SEMVER}" --app-version "${SEMVER}"
+
+      - name: Collect artifacts and checksums
+        env:
+          SEMVER: ${{ steps.ver.outputs.semver }}
+        run: |
+          set -eux
+          mkdir -p upload
+          cp bin/clusteralicloudadm-linux-amd64 bin/clusteralicloudadm-linux-arm64 upload/
+          cp "capali-${SEMVER}.tgz" upload/
+          cd upload
+          sha256sum clusteralicloudadm-linux-amd64 clusteralicloudadm-linux-arm64 "capali-${SEMVER}.tgz" > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: upload/
+
+  github-release:
+    needs: [docker, release-assets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: upload
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            upload/clusteralicloudadm-linux-amd64
+            upload/clusteralicloudadm-linux-arm64
+            upload/SHA256SUMS.txt
+            upload/*.tgz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

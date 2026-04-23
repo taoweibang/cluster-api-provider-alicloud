@@ -42,7 +42,9 @@ COPY ./ ./
 RUN rm -rf /workspace/.docker-ca-context
 
 ARG package=.
-ARG ARCH
+# TARGETARCH is set per platform by BuildKit (buildx). Makefile passes --build-arg ARCH=... for single-arch builds.
+ARG TARGETARCH
+ARG ARCH=$TARGETARCH
 ARG LDFLAGS
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \

@@ -16,25 +16,25 @@ CAPALI enables declarative, Kubernetes-style management of AliCloud infrastructu
 ### Architecture
 
 ```
-┌─────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────┐
 │              Management Cluster                  │
-│  ┌───────────────────────────────────────────┐  │
+│  ┌────────────────────────────────────────────┐  │
 │  │         CAPALI Controller Manager          │  │
-│  │  ┌─────────────┐  ┌────────────────────┐  │  │
+│  │  ┌──────────────┐  ┌────────────────────┐  │  │
 │  │  │   Cluster    │  │     Machine        │  │  │
 │  │  │  Controller  │  │    Controller      │  │  │
 │  │  └──────┬───────┘  └────────┬───────────┘  │  │
 │  │         │                   │              │  │
 │  │         ▼                   ▼              │  │
-│  │  ┌─────────────────────────────────────┐   │  │
-│  │  │        AliCloud API Services        │   │  │
-│  │  │   VPC │ ECS │ SLB │ NAT │ Security  │   │  │
-│  │  └─────────────────────────────────────┘   │  │
-│  └───────────────────────────────────────────┘  │
+│  │  ┌────────────────────────────────────────┐│  │
+│  │  │          AliCloud API Services         ││  │
+│  │  │ VPC │ ECS │ SLB │ NAT │ Security │ ACK ││  │
+│  │  └────────────────────────────────────────┘│  │
+│  └────────────────────────────────────────────┘  │
 │                                                  │
 │  Cluster API Core  │  Bootstrap (kubeadm)        │
 │  Control Plane     │  Infrastructure (CAPALI)    │
-└─────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────┘
 ```
 
 ## Prerequisites
@@ -716,3 +716,7 @@ aliyun ecs DescribeInstances \
 
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for details.
+
+## Contact
+
+If you are interested in co-developing and improving this project, contact [webber.tao@gmail.com](mailto:webber.tao@gmail.com).
