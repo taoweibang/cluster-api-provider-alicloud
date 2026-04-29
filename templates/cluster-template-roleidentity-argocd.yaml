@@ -15,7 +15,7 @@
 #   | CCM install            | Embedded ConfigMap (full control)  | ClusterResourceSet (no Helm chart)   |
 #   | CNI install            | Embedded ConfigMap (~230 lines)   | HelmChartProxy Cilium (5 lines cfg)  |
 #   | Rollback               | Manual re-apply                   | Helm rollback / ArgoCD               |
-#   | Platform apps          | N/A                               | App of Apps: Prometheus, CSI, NGINX  |
+#   | Platform apps          | N/A                               | App of Apps: Prometheus, CSI, cert-manager, Traefik, NGINX  |
 #
 # Addons installed via CAAPH HelmChartProxy:
 #   - Cilium CNI (replaces Flannel)
@@ -23,14 +23,33 @@
 #   - ArgoCD Apps (App of Apps pattern):
 #       - kube-prometheus-stack (monitoring)
 #       - alibaba-cloud-csi-driver (persistent volumes)
-#       - ingress-nginx (ingress controller)
+#       - gateway-api-crds (experimental channel CRDs, sync wave -2)
+#       - cert-manager (TLS certificates; sync wave -1)
+#       - traefik (Gateway API controller; replaces ingress-nginx, currently coexisting)
+#       - ingress-nginx (ingress controller; in migration -- see "Migration plan" below)
 #
 # Addons installed via ClusterResourceSet:
 #   - Alibaba Cloud CCM (no official Helm chart yet)
+#   - cert-manager issuer + Traefik default TLS Certificate (SelfSigned ClusterIssuer;
+#     label capali-cert-manager-issuer=enabled on the Cluster)
+#
+# Migration plan (ingress-nginx -> Gateway API + Traefik):
+#   ingress-nginx has entered maintenance mode upstream. This template installs
+#   Traefik with the Gateway API provider alongside ingress-nginx so existing
+#   Ingress objects keep working while you migrate workloads:
+#     1. After apply, verify both LoadBalancers are healthy and that
+#        `kubectl get gatewayclass traefik` reports Accepted=True.
+#     2. For each existing Ingress, author an equivalent HTTPRoute referencing
+#        parentRefs: [{name: traefik-gateway, namespace: traefik}] (default
+#        Traefik chart Gateway name) and cut over DNS.
+#     3. Once all traffic is on HTTPRoutes, delete the ingress-nginx entry from
+#        the argocd-apps valuesTemplate below; ArgoCD will prune the controller
+#        and its SLB.
 #
 # Prerequisites:
 #   1. CAAPH installed: clusterctl init --addon helm (or add --addon helm to existing init)
-#   2. Management cluster has CAPALI and cert-manager deployed.
+#   2. Management cluster has CAPALI deployed; workload clusters receive cert-manager
+#      from argocd-apps (Helm) and issuer objects from crs-cert-manager-issuer.
 #
 # Required clusterctl variables:
 #   CLUSTER_NAME, ALICLOUD_REGION, KUBERNETES_VERSION, ALICLOUD_IMAGE_ID,
@@ -41,6 +60,17 @@
 # Optional:
 #   CAPALI_PRE_KUBEADM_SLB_WAIT_SECONDS (default: 120)
 #   ALIBABA_CLOUD_CCM_VERSION (default: v2.13.0)
+#   TRAEFIK_CHART_VERSION (default: "39.*"; pin if you want a specific Traefik release)
+#   GATEWAY_API_VERSION (default: v1.5.1; experimental-channel CRDs from kubernetes-sigs/gateway-api)
+#   CERT_MANAGER_CHART_VERSION (default: "v1.16.*"; cert-manager Helm chart from charts.jetstack.io)
+#
+# CLB naming (ingress-nginx + Traefik LoadBalancer Services):
+#   Without annotations, Aliyun CCM often creates CLBs with opaque hex names.
+#   This template sets service.beta.kubernetes.io/alibaba-cloud-loadbalancer-name
+#   and ...-loadbalancer-additional-resource-tags on both controllers (see
+#   argocd-apps values below). Docs:
+#   https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/add-annotations-to-the-yaml-file-of-a-service-to-configure-clb-instances
+#   Legacy prefix alicloud-loadbalancer-* is equivalent if your CCM is older.
 #
 ---
 apiVersion: cluster.x-k8s.io/v1beta2
@@ -51,6 +81,7 @@ metadata:
     caaph-cilium: enabled
     caaph-argocd: enabled
     caaph-argocd-apps: enabled
+    capali-cert-manager-issuer: enabled
   name: "${CLUSTER_NAME}"
 spec:
   clusterNetwork:
@@ -422,8 +453,15 @@ spec:
 #
 # Managed applications:
 #   - kube-prometheus-stack (monitoring/alerting)
-#   - ingress-nginx (ingress controller)
 #   - alibaba-cloud-csi-driver (persistent volume support)
+#   - gateway-api-crds (experimental-channel CRDs; sync wave -2 so they exist
+#     before any controller that consumes them)
+#   - cert-manager (sync wave -1; TLS for Traefik HTTPS listener)
+#   - traefik (Gateway API controller; ships with --skip-crds because the
+#     CRDs are managed by gateway-api-crds above)
+#   - ingress-nginx (ingress controller; coexists with Traefik during the
+#     Gateway API migration -- remove this entry once HTTPRoutes have
+#     replaced all Ingress objects)
 # =============================================================================
 apiVersion: addons.cluster.x-k8s.io/v1alpha1
 kind: HelmChartProxy
@@ -445,6 +483,133 @@ spec:
       createNamespace: true
   valuesTemplate: |
     applications:
+      gateway-api-crds:
+        namespace: argocd
+        additionalAnnotations:
+          argocd.argoproj.io/sync-wave: "-2"
+        finalizers:
+          - resources-finalizer.argocd.argoproj.io
+        project: default
+        sources:
+          - repoURL: https://github.com/kubernetes-sigs/gateway-api
+            targetRevision: v1.5.1
+            path: config/crd/experimental
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: gateway-system
+        syncPolicy:
+          automated:
+            prune: false
+            selfHeal: true
+          syncOptions:
+            - CreateNamespace=true
+            - ServerSideApply=true
+            - Replace=true
+      cert-manager:
+        namespace: argocd
+        additionalAnnotations:
+          argocd.argoproj.io/sync-wave: "-1"
+        finalizers:
+          - resources-finalizer.argocd.argoproj.io
+        project: default
+        sources:
+          - repoURL: https://charts.jetstack.io
+            chart: cert-manager
+            targetRevision: "${CERT_MANAGER_CHART_VERSION:=v1.16.*}"
+            helm:
+              releaseName: cert-manager
+              valuesObject:
+                crds:
+                  enabled: true
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: cert-manager
+        syncPolicy:
+          automated:
+            prune: true
+            selfHeal: true
+          syncOptions:
+            - CreateNamespace=true
+      traefik:
+        namespace: argocd
+        additionalAnnotations:
+          argocd.argoproj.io/sync-wave: "0"
+        finalizers:
+          - resources-finalizer.argocd.argoproj.io
+        project: default
+        sources:
+          - repoURL: https://traefik.github.io/charts
+            chart: traefik
+            targetRevision: "${TRAEFIK_CHART_VERSION:=39.*}"
+            helm:
+              releaseName: traefik
+              skipCrds: true
+              valuesObject:
+                service:
+                  type: LoadBalancer
+                  annotations:
+                    # Human-readable CLB name in the Aliyun console (CCM v1.9.3.313+).
+                    service.beta.kubernetes.io/alibaba-cloud-loadbalancer-name: "${CLUSTER_NAME}-traefik-gw"
+                    # Extra tags on the CLB; format k=v,k2=v2 (CCM 1.9.3+). Do not
+                    # remove kubernetes.io/cluster in production if you rely on it for cost/ownership.
+                    service.beta.kubernetes.io/alibaba-cloud-loadbalancer-additional-resource-tags: "kubernetes.io/cluster/${CLUSTER_NAME}=owned,capali.platform/component=traefik-gateway-api"
+                ports:
+                  passthrough:
+                    port: 9443
+                    exposedPort: 8443
+                    protocol: TCP
+                    expose:
+                      default: true
+                providers:
+                  kubernetesIngress:
+                    enabled: false
+                  kubernetesCRD:
+                    enabled: false
+                  kubernetesGateway:
+                    enabled: true
+                    experimentalChannel: true
+                gatewayClass:
+                  enabled: true
+                gateway:
+                  enabled: true
+                  listeners:
+                    web:
+                      port: 8000
+                      protocol: HTTP
+                      # Allow HTTPRoutes in any namespace to attach to this Gateway.
+                      # Without this, Gateway API defaults to Same-namespace-only routes,
+                      # so HTTPRoutes outside `traefik` are ignored (Traefik returns 404).
+                      # Chart v39 expects an object here (renders into allowedRoutes.namespaces).
+                      namespacePolicy:
+                        from: All
+                    # HTTPS terminate: CLB :443 → Gateway listener websecure :8443 (TLS offload here).
+                    # Secret from cert-manager (crs-cert-manager-issuer). Not the same :8443 as passthrough below.
+                    websecure:
+                      port: 8443
+                      protocol: HTTPS
+                      namespacePolicy:
+                        from: All
+                      certificateRefs:
+                        - group: ""
+                          kind: Secret
+                          name: traefik-default-tls
+                    # TLS passthrough (TLSRoute): CLB exposes :8443 (service.ports.passthrough.exposedPort);
+                    # this listener port is in-pod :9443 and must match that Service port (not :8443).
+                    passthrough:
+                      port: 9443
+                      protocol: TLS
+                      namespacePolicy:
+                        from: All
+                      mode: Passthrough
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: traefik
+        syncPolicy:
+          automated:
+            prune: true
+            selfHeal: true
+          syncOptions:
+            - CreateNamespace=true
       kube-prometheus-stack:
         namespace: argocd
         finalizers:
@@ -475,6 +640,8 @@ spec:
           syncOptions:
             - CreateNamespace=true
             - ServerSideApply=true
+      # Coexists with Traefik during the Gateway API migration; remove this
+      # entry once HTTPRoutes have replaced all Ingress objects.
       ingress-nginx:
         namespace: argocd
         finalizers:
@@ -490,6 +657,9 @@ spec:
                 controller:
                   service:
                     type: LoadBalancer
+                    annotations:
+                      service.beta.kubernetes.io/alibaba-cloud-loadbalancer-name: "${CLUSTER_NAME}-ingress-nginx"
+                      service.beta.kubernetes.io/alibaba-cloud-loadbalancer-additional-resource-tags: "kubernetes.io/cluster/${CLUSTER_NAME}=owned,capali.platform/component=ingress-nginx"
                   admissionWebhooks:
                     enabled: false
         destination:
@@ -777,3 +947,68 @@ metadata:
   labels:
     type: generated
   name: cloud-controller-manager-addon
+---
+# =============================================================================
+# ClusterResourceSet: cert-manager ClusterIssuer + Traefik TLS Secret
+# SelfSigned issuer is suitable for demos; replace with CA-bootstrap or ACME
+# for production. ApplyOnce may retry until cert-manager CRDs exist on the
+# workload cluster (installed by argocd-apps cert-manager Application).
+# =============================================================================
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-cert-manager-issuer
+spec:
+  clusterSelector:
+    matchLabels:
+      capali-cert-manager-issuer: enabled
+  resources:
+  - kind: ConfigMap
+    name: cert-manager-issuer-addon
+  strategy: ApplyOnce
+---
+apiVersion: v1
+data:
+  cert-manager-issuer.yaml: |
+    ---
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: traefik
+    ---
+    apiVersion: cert-manager.io/v1
+    kind: ClusterIssuer
+    metadata:
+      name: selfsigned
+    spec:
+      selfSigned: {}
+    ---
+    # Default cert for Traefik HTTPS listener (Gateway certificateRefs).
+    # SelfSigned is not trusted by browsers; use curl -k for demos.
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: traefik-default-tls
+      namespace: traefik
+    spec:
+      secretName: traefik-default-tls
+      duration: 8760h
+      renewBefore: 720h
+      dnsNames:
+        - "*.example.test"
+        - "*.gateway.example.test"
+        - "demo-gateway.example.test"
+        - "demo-https.example.test"
+        - "demo-grpc.example.test"
+        - "demo-tls.example.test"
+      issuerRef:
+        name: selfsigned
+        kind: ClusterIssuer
+        group: cert-manager.io
+kind: ConfigMap
+metadata:
+  annotations:
+    note: generated
+  labels:
+    type: generated
+  name: cert-manager-issuer-addon

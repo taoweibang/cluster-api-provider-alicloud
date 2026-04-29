@@ -2,7 +2,7 @@
 bin/
 out/
 cover.out
-
+docs/promotion/
 # Go tools
 hack/tools/bin/
 
